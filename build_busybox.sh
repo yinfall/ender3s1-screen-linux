@@ -2,12 +2,13 @@
 set -e
 
 # BusyBox Rootfs Builder for Ender 3 S1 Screen (F1C100s)
-# Builds a lightweight static BusyBox rootfs with /init and /dev nodes
+# Supports both local WSL and GitHub Actions environments
 
-WORK_DIR="/home/yin/workspace"
-ROOTFS="$WORK_DIR/rootfs"
-mkdir -p "$WORK_DIR"
-cd "$WORK_DIR"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD_DIR="${BUILD_DIR:-$REPO_DIR/build}"
+ROOTFS="$BUILD_DIR/rootfs"
+mkdir -p "$BUILD_DIR" "$ROOTFS"
+cd "$BUILD_DIR"
 
 echo "=== 1. Downloading BusyBox ==="
 if [ ! -f "busybox-1.36.1.tar.bz2" ]; then
@@ -27,7 +28,7 @@ sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
 sed -i 's/CONFIG_FEATURE_TC_INGRESS=y/# CONFIG_FEATURE_TC_INGRESS is not set/' .config
 
 echo "=== 4. Compiling BusyBox ==="
-make -j8 ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- install CONFIG_PREFIX="$ROOTFS"
+make -j$(nproc) ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- install CONFIG_PREFIX="$ROOTFS"
 
 echo "=== 5. Creating Root Filesystem Skeleton ==="
 cd "$ROOTFS"
@@ -79,22 +80,27 @@ proc            /proc        proc     defaults          0       0
 sysfs           /sys         sysfs    defaults          0       0
 devtmpfs        /dev         devtmpfs defaults          0       0
 tmpfs           /tmp         tmpfs    defaults          0       0
+/dev/mmcblk0p1  /boot        vfat     defaults,noatime  0       0
 EOF
 
-# Create static device nodes
+# Static device nodes fallback
 cd "$ROOTFS/dev"
-[ -e console ] || sudo mknod -m 600 console c 5 1
-[ -e null ] || sudo mknod -m 666 null c 1 3
-[ -e tty ] || sudo mknod -m 666 tty c 5 0
-[ -e ttyS0 ] || sudo mknod -m 666 ttyS0 c 4 64
-[ -e tty0 ] || sudo mknod -m 666 tty0 c 4 0
-[ -e tty1 ] || sudo mknod -m 666 tty1 c 4 1
+SUDO_CMD=""
+if [ "$(id -u)" -ne 0 ]; then
+    SUDO_CMD="sudo"
+fi
+[ -e console ] || $SUDO_CMD mknod -m 600 console c 5 1
+[ -e null ] || $SUDO_CMD mknod -m 666 null c 1 3
+[ -e tty ] || $SUDO_CMD mknod -m 666 tty c 5 0
+[ -e ttyS0 ] || $SUDO_CMD mknod -m 666 ttyS0 c 4 64
+[ -e tty0 ] || $SUDO_CMD mknod -m 666 tty0 c 4 0
+[ -e tty1 ] || $SUDO_CMD mknod -m 666 tty1 c 4 1
 
 # Package CPIO archive
 cd "$ROOTFS"
-sudo chown -R 0:0 .
-find . | cpio -o -H newc | gzip -9 > "$WORK_DIR/rootfs.cpio.gz"
-sudo chown -R $(id -un):$(id -gn) . "$WORK_DIR/rootfs.cpio.gz"
+$SUDO_CMD chown -R 0:0 .
+find . | cpio -o -H newc | gzip -9 > "$BUILD_DIR/rootfs.cpio.gz"
+$SUDO_CMD chown -R $(id -un):$(id -gn) . "$BUILD_DIR/rootfs.cpio.gz" 2>/dev/null || true
 
-echo "=== SUCCESS: Rootfs generated at $WORK_DIR/rootfs.cpio.gz ==="
-ls -lh "$WORK_DIR/rootfs.cpio.gz"
+echo "=== SUCCESS: Rootfs generated at $BUILD_DIR/rootfs.cpio.gz ==="
+ls -lh "$BUILD_DIR/rootfs.cpio.gz"

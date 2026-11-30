@@ -6,16 +6,17 @@ set -e
 # - Sector 16: U-Boot SPL + U-Boot Main (8KB offset)
 # - Partition 1 (47MB, FAT32): BOOT (boot.scr, zImage, DTB)
 # - Partition 2 (48MB, EXT4): ROOTFS (Persistent Read-Write Linux Root Filesystem)
-# Note: Stays under 100MB for GitHub compatibility; expandable via resize2fs
+# Supports both local WSL and GitHub Actions environments
 
-WORK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUTPUT_DIR="$WORK_DIR/output"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD_DIR="${BUILD_DIR:-$REPO_DIR/build}"
+OUTPUT_DIR="${OUTPUT_DIR:-$REPO_DIR/output}"
 IMG_PATH="$OUTPUT_DIR/ender3s1_linux.img"
-ROOTFS="/home/yin/workspace/rootfs"
-TMP_DIR="/tmp/ender3s1_img_build"
+ROOTFS="${ROOTFS:-$BUILD_DIR/rootfs}"
+TMP_DIR="/tmp/ender3s1_img_build_$$"
 
+mkdir -p "$OUTPUT_DIR" "$TMP_DIR"
 echo "=== Building Bootable Dual-Partition SD Card Image (96MB) ==="
-mkdir -p "$TMP_DIR"
 
 # 0. Compile boot.scr from boot.cmd
 if [ -f "$OUTPUT_DIR/boot.cmd" ]; then
@@ -35,7 +36,11 @@ mcopy -i "$TMP_DIR/part1.fat" "$OUTPUT_DIR/zImage" ::
 # 2. Create 48MB EXT4 ROOTFS partition populated with rootfs
 echo "[2/5] Preparing Partition 2: EXT4 ROOTFS (48MB)..."
 dd if=/dev/zero of="$TMP_DIR/part2.ext4" bs=1M count=48 status=none
-mkfs.ext4 -F -L "ROOTFS" -d "$ROOTFS" "$TMP_DIR/part2.ext4" >/dev/null 2>&1
+if [ -d "$ROOTFS" ]; then
+    mkfs.ext4 -F -L "ROOTFS" -d "$ROOTFS" "$TMP_DIR/part2.ext4" >/dev/null 2>&1
+else
+    mkfs.ext4 -F -L "ROOTFS" "$TMP_DIR/part2.ext4" >/dev/null 2>&1
+fi
 
 # 3. Create 96MB disk image with MBR partition table
 echo "[3/5] Creating 96MB MBR partition table..."
@@ -54,3 +59,9 @@ dd if="$TMP_DIR/part2.ext4" of="$IMG_PATH" bs=1M seek=48 conv=notrunc status=non
 rm -rf "$TMP_DIR"
 echo "=== SUCCESS: 96MB Dual-Partition Image created at $IMG_PATH ==="
 ls -lh "$IMG_PATH"
+
+# 6. Compress to ZIP for GitHub Releases & Rufus
+echo "=== Compressing Image to ZIP (only ~6MB) ==="
+ZIP_PATH="$OUTPUT_DIR/ender3s1_linux.img.zip"
+zip -j -9 "$ZIP_PATH" "$IMG_PATH"
+ls -lh "$ZIP_PATH"

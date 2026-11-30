@@ -1,5 +1,10 @@
 # Build directories and huge sources
 u-boot/
+build/
+
+# Archives and large temporary outputs
+*.zip
+*.tar.*
 
 # Python bytecode and temp
 __pycache__/

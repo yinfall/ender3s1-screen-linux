@@ -3,12 +3,16 @@ set -e
 
 # Linux 6.6 LTS Kernel Builder for Ender 3 S1 Screen (F1C100s)
 # Builds zImage with built-in Busybox initramfs, DEBUG_LL UART2 console, and LCD SimpleFB
+# Supports both local WSL and GitHub Actions environments
 
-WORK_DIR="/home/yin/workspace"
-OUT_DIR="/mnt/d/AIworkspace/ender3s1_F1C100s_screen/output"
-DTS_SRC="/mnt/d/AIworkspace/ender3s1_F1C100s_screen/suniv-f1c100s-licheepi-nano.dts"
-mkdir -p "$WORK_DIR" "$OUT_DIR"
-cd "$WORK_DIR"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD_DIR="${BUILD_DIR:-$REPO_DIR/build}"
+OUTPUT_DIR="${OUTPUT_DIR:-$REPO_DIR/output}"
+DTS_SRC="${DTS_SRC:-$REPO_DIR/suniv-f1c100s-licheepi-nano.dts}"
+ROOTFS_CPIO="${ROOTFS_CPIO:-$BUILD_DIR/rootfs.cpio.gz}"
+
+mkdir -p "$BUILD_DIR" "$OUTPUT_DIR"
+cd "$BUILD_DIR"
 
 echo "=== 1. Downloading Linux 6.6 LTS Kernel ==="
 KERNEL_TAR="linux-6.6.75.tar.xz"
@@ -31,7 +35,7 @@ sed -i 's/CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y/# CONFIG_CC_OPTIMIZE_FOR_PERFORMA
 echo 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' >> .config
 
 # Ensure Allwinner SUNIV & Core peripherals are enabled
-cat << 'EOF' >> .config
+cat << EOF >> .config
 CONFIG_MACH_SUNIV=y
 
 # Serial 8250 & Low-level Debug Console (UART2 on PE7/PE8)
@@ -58,16 +62,17 @@ CONFIG_FRAMEBUFFER_CONSOLE=y
 CONFIG_LOGO=y
 CONFIG_FONT_8x16=y
 
+# Filesystem support
+CONFIG_EXT4_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+
 # Built-in Initramfs (BusyBox rootfs)
 CONFIG_BLK_DEV_INITRD=y
-CONFIG_INITRAMFS_SOURCE="/home/yin/workspace/rootfs.cpio.gz"
+CONFIG_INITRAMFS_SOURCE="$ROOTFS_CPIO"
 CONFIG_INITRAMFS_COMPRESSION_GZIP=y
-
-# Strip unused heavy subsystems
-# CONFIG_DRM is not set
-# CONFIG_WIRELESS is not set
-# CONFIG_WLAN is not set
-# CONFIG_SOUND is not set
 EOF
 
 make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- olddefconfig
@@ -78,11 +83,11 @@ cp "$DTS_SRC" arch/arm/boot/dts/allwinner/suniv-f1c100s-licheepi-nano.dts
 echo "=== 5. Compiling Kernel and DTBs ==="
 # Force re-linking initramfs if rootfs was modified
 rm -f usr/initramfs_data.cpio* usr/built-in.a
-make -j8 ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- zImage dtbs
+make -j$(nproc) ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- zImage dtbs
 
 echo "=== 6. Exporting Output Artifacts ==="
-cp arch/arm/boot/zImage "$OUT_DIR/zImage"
-cp arch/arm/boot/dts/allwinner/suniv-f1c100s-licheepi-nano.dtb "$OUT_DIR/suniv-f1c100s-licheepi-nano.dtb"
+cp arch/arm/boot/zImage "$OUTPUT_DIR/zImage"
+cp arch/arm/boot/dts/allwinner/suniv-f1c100s-licheepi-nano.dtb "$OUTPUT_DIR/suniv-f1c100s-licheepi-nano.dtb"
 
 echo "=== SUCCESS: Linux kernel and DTB successfully built! ==="
-ls -lh "$OUT_DIR/zImage" "$OUT_DIR/suniv-f1c100s-licheepi-nano.dtb"
+ls -lh "$OUTPUT_DIR/zImage" "$OUTPUT_DIR/suniv-f1c100s-licheepi-nano.dtb"

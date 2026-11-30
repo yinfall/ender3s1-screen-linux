@@ -22,8 +22,10 @@
   屏幕就是终端！通过 Linux SimpleFB 与原生 PWM 背光控制，启动日志直显 480×272 LCD 屏幕（`/dev/tty0`），同时在 10-Pin 排针引脚（`PE7`/`PE8`）输出 115200 波特率的交互式串口终端（`/dev/ttyS0`）。
 - **💾 双分区持久化存储（Route E）**：
   提供标准 96MB MBR 镜像（FAT32 `/boot` + Ext4 `/` 可读写持久化存储），支持 `resize2fs` 自由扩展至任意大容量 SD 卡，改文件、装软件重启不丢失。
+- **🤖 GitHub Actions 全自动云端构建**：
+  集成 GitHub CI/CD 工作流，云端全自动编译 U-Boot、Linux 内核并打包为仅 **6.1MB** 的极小 Zip 压缩包，免去本地配置工具链的繁琐步骤。
 - **🖱️ Rufus 一键傻瓜式烧录**：
-  开箱即用，无需编写复杂的 Linux 命令行或 dd 刷盘脚本，普通 Windows 用户打开 Rufus 点一下即可完成烧录。
+  开箱即用，无需编写复杂的 Linux 命令行或 dd 刷盘脚本，普通 Windows 用户打开 Rufus 点一下即可完成烧录（Rufus 原生支持直接选择 zip 包）。
 
 ---
 
@@ -81,6 +83,8 @@
 
 ```
 .
+├── .github/workflows/
+│   └── build.yml                        # GitHub Actions 全自动云端构建与 Release
 ├── docs/                                # 完整逆向与移植工程全套文档
 │   ├── 01_hardware_pinout_and_schematics.md  # 硬件引脚、供电与芯片反向工程
 │   ├── 02_uboot_porting_and_debugging.md     # U-Boot 显存溢出致命Bug攻坚
@@ -96,9 +100,10 @@
 │   ├── zImage                           # Linux 6.6.75 LTS 极速启动内核
 │   ├── suniv-f1c100s-licheepi-nano.dtb  # 适配 480x272 与背光 PWM 的设备树
 │   └── boot.scr                         # U-Boot 自动化引导脚本
+├── build_uboot.sh                       # U-Boot 自动化下载与打补丁构建脚本
 ├── build_kernel.sh                      # Linux 内核一键构建脚本
 ├── build_busybox.sh                     # 极简 BusyBox Rootfs 构建脚本
-├── build_image.sh                       # 双分区 SD 卡镜像自动打包脚本
+├── build_image.sh                       # 双分区 SD 卡镜像自动打包与压缩脚本
 ├── LICENSE                              # GPL-2.0 开源许可证
 └── README.md                            # 本说明文档
 ```
