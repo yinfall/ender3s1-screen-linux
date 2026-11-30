@@ -20,11 +20,12 @@ fi
 cd u-boot
 
 echo "=== 2. Applying Ender 3 S1 Screen Patch ==="
-if git apply --check "$PATCH_FILE" 2>/dev/null; then
-    git apply "$PATCH_FILE"
-    echo "Patch applied successfully."
+if git apply --reverse --check "$PATCH_FILE" 2>/dev/null; then
+    echo "Patch already applied; skipping patch step."
 else
-    echo "Patch already applied or modified; skipping patch step."
+    echo "Applying patch: $PATCH_FILE"
+    git apply -v "$PATCH_FILE"
+    echo "Patch applied successfully."
 fi
 
 echo "=== 3. Compiling U-Boot ==="

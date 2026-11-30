@@ -1,22 +1,3 @@
-From 40bafcab3bea2027 Mon Sep 17 00:00:00 2001
-From: Antigravity <antigravity@google.com>
-Date: Tue, 1 Dec 2026 00:50:00 +0800
-Subject: [PATCH] sunxi: f1c100s: Add support for Creality Ender 3 S1 4.3" screen
-
-- Redirect console UART to UART2 (PE7/PE8) for 10-pin shroud header
-- Cap LCD_MAX_WIDTH and LCD_MAX_HEIGHT on SUNIV to prevent 31.6MB framebuffer overflow
-- Configure 480x272 parallel RGB LCD timings with PE6 backlight enable
-- Reduce CONFIG_STACK_SIZE to 0x40000 (256KB) to fit within 32MB DRAM
-- Adjust SCRIPT_ADDR_R to 0x80800000
-
----
- arch/arm/mach-sunxi/board.c                                    | 4 ++++
- configs/licheepi_nano_defconfig                               | 2 ++
- drivers/video/sunxi/sunxi_display.c                           | 5 +++++
- dts/upstream/src/arm/allwinner/suniv-f1c100s-licheepi-nano.dts | 16 +++++++++++++++-
- include/configs/sunxi-common.h                                | 2 +-
- 5 files changed, 27 insertions(+), 2 deletions(-)
-
 diff --git a/arch/arm/mach-sunxi/board.c b/arch/arm/mach-sunxi/board.c
 index 432b1c10..2c7e4723 100644
 --- a/arch/arm/mach-sunxi/board.c
@@ -31,7 +12,7 @@ index 432b1c10..2c7e4723 100644
 +	sunxi_gpio_set_pull(SUNXI_GPE(8), SUNXI_GPIO_PULL_UP);
  #elif CONFIG_CONS_INDEX == 2 && defined(CONFIG_MACH_SUN5I)
  	sunxi_gpio_set_cfgpin(SUNXI_GPG(3), SUN5I_GPG_UART1);
- 	sunxi_gpio_set_pull(SUNXI_GPG(4), SUN5I_GPG_UART1);
+ 	sunxi_gpio_set_cfgpin(SUNXI_GPG(4), SUN5I_GPG_UART1);
 diff --git a/configs/licheepi_nano_defconfig b/configs/licheepi_nano_defconfig
 index 292eb743..5a9e6fff 100644
 --- a/configs/licheepi_nano_defconfig
