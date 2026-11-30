@@ -1,0 +1,11 @@
+# Build directories and huge sources
+u-boot/
+
+# Python bytecode and temp
+__pycache__/
+*.pyc
+*.tmp
+*.bak
+*~
+.DS_Store
+Thumbs.db
