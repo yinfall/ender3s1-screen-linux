@@ -10,6 +10,8 @@
 
 ---
 
+<img width="2275" height="1280" alt="de251c702ef8a214e5dd3e9aee5bf555" src="https://github.com/user-attachments/assets/73c398c3-1abe-4456-a073-a251e705db55" />
+
 ## 🌟 核心亮点 (Key Features)
 
 - **🛡️ 100% 零拆机、零刷 Flash、无损还原**：
