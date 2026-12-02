@@ -64,24 +64,201 @@ cat << 'EOF' > etc/inittab
 ttyS0::respawn:-/bin/sh
 tty0::respawn:-/bin/sh
 ::ctrlaltdel:/sbin/reboot
-::shutdown:/bin/umount -a -r
+::shutdown:/bin/umount -a -
 EOF
 
 # Create init.d/rcS
 cat << 'EOF' > etc/init.d/rcS
 #!/bin/sh
 mount -a 2>/dev/null
+# Auto-enable USB Virtual Serial (CDC ACM) on boot so PC recognizes the board immediately
+/usr/bin/usbmode serial >/dev/null 2>&1 || true
 EOF
 chmod +x etc/init.d/rcS
 
 # Create fstab
 cat << 'EOF' > etc/fstab
-proc            /proc        proc     defaults          0       0
-sysfs           /sys         sysfs    defaults          0       0
-devtmpfs        /dev         devtmpfs defaults          0       0
-tmpfs           /tmp         tmpfs    defaults          0       0
-/dev/mmcblk0p1  /boot        vfat     defaults,noatime  0       0
+proc            /proc              proc     defaults          0       0
+sysfs           /sys               sysfs    defaults          0       0
+devtmpfs        /dev               devtmpfs defaults          0       0
+tmpfs           /tmp               tmpfs    defaults          0       0
+configfs        /sys/kernel/config configfs defaults          0       0
+/dev/mmcblk0p1  /boot              vfat     defaults,noatime  0       0
 EOF
+
+# Create /usr/bin/usbmode helper for dynamic Host/Peripheral/Gadget switching
+mkdir -p usr/bin
+cat << 'EOF' > usr/bin/usbmode
+#!/bin/sh
+# USB OTG Dual-Role & ConfigFS Gadget switcher for Ender 3 S1 Screen (F1C100s)
+
+CFGFS="/sys/kernel/config"
+G="$CFGFS/usb_gadget/g1"
+
+find_musb_mode() {
+    for f in /sys/devices/platform/soc/1c13000.usb/musb-hdrc.*/mode; do
+        if [ -e "$f" ]; then
+            echo "$f"
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_udc() {
+    ls /sys/class/udc 2>/dev/null | head -n 1
+}
+
+ensure_configfs() {
+    grep -q " $CFGFS " /proc/mounts || mount -t configfs none "$CFGFS" 2>/dev/null || true
+}
+
+cleanup_gadget() {
+    if [ -d "$G" ]; then
+        echo "" > "$G/UDC" 2>/dev/null || true
+        rm -f "$G"/configs/c.1/*.usb0 2>/dev/null || true
+        rm -f "$G/os_desc/c.1" 2>/dev/null || true
+        rmdir "$G/configs/c.1/strings/0x409" 2>/dev/null || true
+        rmdir "$G/configs/c.1" 2>/dev/null || true
+        for fn in "$G"/functions/*; do
+            [ -d "$fn" ] && rmdir "$fn" 2>/dev/null || true
+        done
+        rmdir "$G/strings/0x409" 2>/dev/null || true
+        rmdir "$G" 2>/dev/null || true
+    fi
+    # Remount /boot if it was unmounted for udisk mode
+    if [ -b /dev/mmcblk0p1 ] && ! grep -q " /boot " /proc/mounts; then
+        mount /dev/mmcblk0p1 /boot 2>/dev/null || true
+    fi
+}
+
+setup_base_gadget() {
+    VID="$1"
+    PID="$2"
+    PROD="$3"
+    ensure_configfs
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
+    echo "$VID" > "$G/idVendor"
+    echo "$PID" > "$G/idProduct"
+    echo 0x0100 > "$G/bcdDevice"
+    echo 0x0200 > "$G/bcdUSB"
+    echo "Creality-Linux" > "$G/strings/0x409/manufacturer"
+    echo "$PROD" > "$G/strings/0x409/product"
+    echo "E3S1-F1C100S" > "$G/strings/0x409/serialnumber"
+    echo 250 > "$G/configs/c.1/MaxPower"
+}
+
+MUSB_MODE="$(find_musb_mode || true)"
+UDC_NAME="$(find_udc || true)"
+
+case "$1" in
+    status)
+        echo "=== USB OTG Status ==="
+        if [ -n "$MUSB_MODE" ]; then
+            echo "MUSB Mode : $(cat "$MUSB_MODE") ($MUSB_MODE)"
+        else
+            echo "MUSB Mode : Not found (check &usbphy and MUSB driver)"
+        fi
+        if [ -n "$UDC_NAME" ]; then
+            echo "UDC State : $(cat "/sys/class/udc/$UDC_NAME/state" 2>/dev/null) ($UDC_NAME)"
+        else
+            echo "UDC State : No UDC found"
+        fi
+        if [ -d "$G/functions" ]; then
+            echo "Gadget Fn : $(ls "$G/functions" 2>/dev/null | tr '\n' ' ')"
+        else
+            echo "Gadget Fn : None"
+        fi
+        echo "Host Devs :"
+        for d in /sys/bus/usb/devices/*/product; do
+            [ -f "$d" ] && echo "  - $(cat "$d")"
+        done
+        ;;
+    host)
+        cleanup_gadget
+        if [ -z "$MUSB_MODE" ]; then
+            echo "Error: MUSB mode sysfs node not found!"
+            exit 1
+        fi
+        echo host > "$MUSB_MODE"
+        echo "Switched USB to HOST mode (plug in mouse/keyboard/U-disk with 5V power)."
+        ;;
+    serial)
+        cleanup_gadget
+        [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+        if [ -z "$UDC_NAME" ]; then
+            echo "Error: No UDC device found!"
+            exit 1
+        fi
+        setup_base_gadget 0x1d6b 0x0104 "Ender3S1 USB Serial"
+        echo 0x02 > "$G/bDeviceClass"
+        echo "CDC ACM Serial" > "$G/configs/c.1/strings/0x409/configuration"
+        mkdir -p "$G/functions/acm.usb0"
+        ln -s "$G/functions/acm.usb0" "$G/configs/c.1/"
+        echo "$UDC_NAME" > "$G/UDC"
+        echo "USB Gadget active: Virtual Serial (CDC ACM) on /dev/ttyGS0"
+        echo "Tip: Test with 'echo hello > /dev/ttyGS0' or open the COM port on PC."
+        ;;
+    udisk)
+        BACKING="${2:-/dev/mmcblk0p1}"
+        cleanup_gadget
+        if [ "$BACKING" = "/dev/mmcblk0p1" ]; then
+            sync
+            umount /boot 2>/dev/null || true
+        fi
+        [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+        if [ -z "$UDC_NAME" ]; then
+            echo "Error: No UDC device found!"
+            exit 1
+        fi
+        setup_base_gadget 0x1d6b 0x0105 "Ender3S1 USB Storage"
+        echo "USB Mass Storage" > "$G/configs/c.1/strings/0x409/configuration"
+        mkdir -p "$G/functions/mass_storage.usb0"
+        echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable"
+        echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro"
+        echo "$BACKING" > "$G/functions/mass_storage.usb0/lun.0/file"
+        ln -s "$G/functions/mass_storage.usb0" "$G/configs/c.1/"
+        echo "$UDC_NAME" > "$G/UDC"
+        echo "USB Gadget active: Mass Storage exposing $BACKING"
+        echo "Tip: Safely eject on PC, then run 'usbmode off' to remount /boot."
+        ;;
+    net)
+        cleanup_gadget
+        [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+        if [ -z "$UDC_NAME" ]; then
+            echo "Error: No UDC device found!"
+            exit 1
+        fi
+        setup_base_gadget 0x1d6b 0x0104 "Ender3S1 USB Ethernet"
+        echo 0xEF > "$G/bDeviceClass"
+        echo 0x02 > "$G/bDeviceSubClass"
+        echo 0x01 > "$G/bDeviceProtocol"
+        echo 1 > "$G/os_desc/use"
+        echo 0xcd > "$G/os_desc/b_vendor_code"
+        echo "MSFT100" > "$G/os_desc/qw_sign"
+        echo "RNDIS Network" > "$G/configs/c.1/strings/0x409/configuration"
+        mkdir -p "$G/functions/rndis.usb0"
+        echo "RNDIS" > "$G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id"
+        echo "5162001" > "$G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id"
+        ln -s "$G/functions/rndis.usb0" "$G/configs/c.1/"
+        ln -s "$G/configs/c.1" "$G/os_desc/"
+        echo "$UDC_NAME" > "$G/UDC"
+        sleep 1
+        ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null || true
+        echo "USB Gadget active: RNDIS Ethernet (Board IP: 192.168.7.2/24)"
+        echo "Tip: Set PC USB Ethernet IP to 192.168.7.1 and ping 192.168.7.2."
+        ;;
+    off)
+        cleanup_gadget
+        echo "USB Gadget stopped."
+        ;;
+    *)
+        echo "Usage: usbmode {status|host|serial|udisk [dev]|net|off}"
+        exit 1
+        ;;
+esac
+EOF
+chmod +x usr/bin/usbmode
 
 # Static device nodes fallback
 cd "$ROOTFS/dev"
