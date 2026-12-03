@@ -22,8 +22,10 @@
   屏幕就是终端！通过 Linux SimpleFB 与原生 PWM 背光控制，启动日志直显 480×272 LCD 屏幕（`/dev/tty0`），同时在 10-Pin 排针引脚（`PE7`/`PE8`）输出 115200 波特率的交互式串口终端（`/dev/ttyS0`）。
 - **💾 双分区持久化存储（Route E）**：
   提供标准 96MB MBR 镜像（FAT32 `/boot` + Ext4 `/` 可读写持久化存储），支持 `resize2fs` 自由扩展至任意大容量 SD 卡，改文件、装软件重启不丢失。
+- **🔌 原生 USB 2.0 OTG 主从双模（实机验证通过）**：
+  焊出主板 `J3` 隐藏焊盘即可获得高速 USB 2.0；系统内置 `usbmode` 一键切换工具，支持**虚拟串口 (CDC ACM)**、**免驱 U 盘 (Mass Storage)**、**虚拟网卡 (RNDIS)** 与 **Host 主机模式**（外接键鼠/U 盘）。
 - **🤖 GitHub Actions 全自动云端构建**：
-  集成 GitHub CI/CD 工作流，云端全自动编译 U-Boot、Linux 内核并打包为仅 **6.1MB** 的极小 Zip 压缩包，免去本地配置工具链的繁琐步骤。
+  集成 GitHub CI/CD 工作流，云端全自动编译 U-Boot、Linux 内核并打包为仅 **~7MB** 的极小 Zip 压缩包，免去本地配置工具链的繁琐步骤。
 - **🖱️ Rufus 一键傻瓜式烧录**：
   开箱即用，无需编写复杂的 Linux 命令行或 dd 刷盘脚本，普通 Windows 用户打开 Rufus 点一下即可完成烧录（Rufus 原生支持直接选择 zip 包）。
 
@@ -117,41 +119,39 @@
 sudo apt-get install -y gcc-arm-linux-gnueabi build-essential git bison flex libssl-dev bc
 ```
 
-### 1. 编译 U-Boot (包含显存修复与屏幕适配)
+### 1. 一键构建全部组件 (U-Boot / BusyBox / Linux 6.6 / SD 镜像)
 ```bash
-git clone https://source.denx.de/u-boot/u-boot.git -b v2027.01-rc3
-cd u-boot
-git apply ../patches/0001-u-boot-f1c100s-ender3s1-screen.patch
-make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- licheepi_nano_defconfig
-make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- -j$(nproc)
-# 产物：u-boot-sunxi-with-spl.bin
+./build_uboot.sh    # 下载 v2027.01-rc3 并自动应用屏幕与显存修复补丁
+./build_busybox.sh  # 构建静态 BusyBox 根文件系统（内置 usbmode 工具）
+./build_kernel.sh   # 下载 Linux 6.6.75 LTS 并编译内核与设备树
+./build_image.sh    # 打包 96MB 双分区镜像与 ~7MB ZIP 压缩包
 ```
 
-### 2. 编译 Linux 内核
-```bash
-git clone https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git -b linux-6.6.y
-cd linux
-# 应用本项目 build_kernel.sh 并在 arch/arm/boot/dts/allwinner/ 替换设备树
-./build_kernel.sh
-# 产物：zImage, suniv-f1c100s-licheepi-nano.dtb
-```
+---
 
-### 3. 生成完整双分区 SD 镜像
+## 🔌 USB OTG 使用说明 (`usbmode`)
+
+焊接引出主板 `J3` 焊盘（详见 [docs/01_hardware_pinout_and_schematics.md](docs/01_hardware_pinout_and_schematics.md#32-j3-未贴片测试焊盘全志原生-usb-20-otg-接口已实机焊线验证通过-)）后，开机默认启用 **USB 虚拟串口 (CDC ACM)**，插上电脑即可识别出免驱 COM 口。可在终端随时切换模式：
+
 ```bash
-./build_image.sh
-# 自动生成 output/ender3s1_linux.img
+usbmode status    # 查看当前 USB 主从状态、UDC 连接状态及接入设备
+usbmode serial    # 切换为 USB 虚拟串口 (/dev/ttyGS0)
+usbmode udisk     # 切换为免驱 U 盘（将 SD 卡 BOOT 分区直接映射给电脑读写）
+usbmode net       # 切换为 RNDIS USB 网卡（板子 IP: 192.168.7.2/24）
+usbmode host      # 切换为 Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
+usbmode off       # 停止模拟并自动重新挂载 /boot
 ```
 
 ---
 
 ## 💡 玩法展望与进阶改造 (Roadmap & Ideas)
 
-这块屏幕可玩性极高，已规划或可扩展的方向包括：
+这块屏幕可玩性极高，已完成与可扩展的方向包括：
 - [x] **Linux 6.6 LTS 内核与 1.8 秒极速开机**
 - [x] **480×272 并行 RGB LCD 屏幕终端驱动**
 - [x] **Ext4 双分区读写持久化存储**
-- [ ] **旋钮硬件接入**：通过 3 根跳线将板载旋转编码器（A/B/ENT）接入 F1C100s GPIO，启用 Linux `rotary-encoder` 驱动实现机械滚轮翻页
-- [ ] **USB OTG 焊盘引出 (J3)**：焊出 D+/D-，支持 USB 模拟 U 盘（免驱拷照片）、USB 虚拟串口及 USB WiFi 网卡
+- [x] **USB OTG 焊盘引出 (J3) 与主从双模驱动**：已实机验证通过，内置 `usbmode` 支持虚拟串口、免驱 U 盘、RNDIS 网卡与 Host 外设
+- [ ] **旋钮硬件接入**：通过跳线将板载旋转编码器（A/B/ENT）接入 Port E 中断引脚，配合 `uEnv.txt` 动态切换 DTB 启用 Linux `rotary-encoder` 驱动
 - [ ] **LVGL 9.x 现代化 GUI 桌面**：
   - 📷 **复古电子相册**（USB 拖拽传图，平滑幻灯片）
   - 📖 **EPUB / TXT 口袋小说阅读器**（旋钮转动翻页）
