@@ -38,7 +38,8 @@ jobs:
             fdisk \
             zip \
             wget \
-            cpio
+            cpio \
+            patch
 
       - name: Make Scripts Executable
         run: chmod +x *.sh

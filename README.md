@@ -95,7 +95,8 @@
 │   ├── 05_linux_kernel_porting_and_rootfs.md # Linux 6.6 LTS 裁剪与文件系统
 │   └── images/                               # 高清 PCB 实物与走线参考照片
 ├── patches/                             # 针对源码的精准 Git 补丁
-│   └── 0001-u-boot-f1c100s-ender3s1-screen.patch # U-Boot 显存Bug修复与屏幕补丁
+│   ├── 0001-u-boot-f1c100s-ender3s1-screen.patch     # U-Boot 显存Bug修复与屏幕补丁
+│   └── 0002-linux-musb-fix-rx-fifo-flush-regression.patch # 修复 Linux 6.6.75 MUSB U盘 RX FIFO 丢包回归
 ├── output/                              # 预编译全套二进制与产物
 │   ├── ender3s1_linux.img               # 96MB 双分区标准烧录镜像（开箱即用）
 │   ├── u-boot-sunxi-with-spl.bin        # 适配本屏幕的 U-Boot 引导程序
@@ -137,7 +138,7 @@ sudo apt-get install -y gcc-arm-linux-gnueabi build-essential git bison flex lib
 usbmode status    # 查看当前 USB 主从状态、UDC 连接状态及接入设备
 usbmode serial    # 切换为 USB 虚拟串口 (/dev/ttyGS0，开机默认，支持免密登录)
 usbmode udisk     # 切换为免驱 U 盘（将 SD 卡 BOOT 分区直接映射给电脑读写，stall=0 兼容 Windows）
-usbmode net       # 切换为 CDC NCM USB 网卡（Win10/11/Linux/macOS 原生免驱，IP: 192.168.7.2/24）
+usbmode net       # 切换为 CDC NCM USB 网卡（Win10/11 原生免驱 + 自动 DHCP，板子 IP: 192.168.7.2）
 usbmode rndis     # 切换为传统 RNDIS USB 网卡（备用，IP: 192.168.7.2/24）
 usbmode host      # 切换为 Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
 usbmode off       # 停止模拟并自动重新挂载 /boot

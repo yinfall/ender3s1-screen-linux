@@ -144,6 +144,11 @@ ensure_configfs() {
 }
 
 cleanup_gadget() {
+    # Stop DHCP server if running from net/rndis mode
+    if [ -f /var/run/udhcpd-usb0.pid ]; then
+        kill "$(cat /var/run/udhcpd-usb0.pid 2>/dev/null)" 2>/dev/null || true
+        rm -f /var/run/udhcpd-usb0.pid
+    fi
     # Cleanly release /dev/ttyGS0 shell if running
     if [ -f /var/run/usbconsole.pid ]; then
         UPID="$(cat /var/run/usbconsole.pid 2>/dev/null || true)"
@@ -186,6 +191,23 @@ setup_base_gadget() {
     echo "$PROD" > "$G/strings/0x409/product"
     echo "$SER" > "$G/strings/0x409/serialnumber"
     echo 250 > "$G/configs/c.1/MaxPower"
+}
+
+start_usb_net_ip() {
+    ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null || true
+    # Start lightweight DHCP server (like postmarketOS, no default router pushed so PC keeps internet)
+    mkdir -p /var/lib/misc /var/run
+    touch /var/lib/misc/udhcpd.leases
+    cat << 'DHCPEOF' > /tmp/udhcpd-usb0.conf
+start           192.168.7.10
+end             192.168.7.20
+interface       usb0
+opt subnet      255.255.255.0
+opt lease       86400
+pidfile         /var/run/udhcpd-usb0.pid
+lease_file      /var/lib/misc/udhcpd.leases
+DHCPEOF
+    udhcpd /tmp/udhcpd-usb0.conf 2>/dev/null || true
 }
 
 MUSB_MODE="$(find_musb_mode || true)"
@@ -287,9 +309,9 @@ case "$1" in
         ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
         echo "$UDC_NAME" > "$G/UDC"
         sleep 1
-        ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null || true
-        echo "USB Gadget active: CDC NCM Ethernet (Board IP: 192.168.7.2/24)"
-        echo "Tip: Set PC USB NCM adapter IP to 192.168.7.1 and ping 192.168.7.2."
+        start_usb_net_ip
+        echo "USB Gadget active: CDC NCM Ethernet (Board IP: 192.168.7.2/24, DHCP enabled)"
+        echo "Tip: PC gets IP automatically (192.168.7.10-20) or use static 192.168.7.1; ping 192.168.7.2."
         ;;
     rndis)
         # Legacy RNDIS fallback with dedicated PID (0x0107) and Windows MSFT100 OS descriptors
@@ -316,8 +338,8 @@ case "$1" in
         ln -s "$G/configs/c.1" "$G/os_desc/"
         echo "$UDC_NAME" > "$G/UDC"
         sleep 1
-        ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null || true
-        echo "USB Gadget active: RNDIS Ethernet (Board IP: 192.168.7.2/24)"
+        start_usb_net_ip
+        echo "USB Gadget active: RNDIS Ethernet (Board IP: 192.168.7.2/24, DHCP enabled)"
         ;;
     off)
         cleanup_gadget

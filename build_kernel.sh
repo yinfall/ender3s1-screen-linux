@@ -26,6 +26,17 @@ if [ ! -d "linux-6.6.75" ]; then
 fi
 cd linux-6.6.75
 
+echo "=== 2.5. Applying Kernel Patches (MUSB RX FIFO Regression Fix) ==="
+MUSB_PATCH="$REPO_DIR/patches/0002-linux-musb-fix-rx-fifo-flush-regression.patch"
+if [ -f "$MUSB_PATCH" ]; then
+    if patch -p1 --dry-run -R -s < "$MUSB_PATCH" >/dev/null 2>&1; then
+        echo "MUSB RX FIFO patch already applied; skipping."
+    else
+        patch -p1 < "$MUSB_PATCH"
+        echo "Applied MUSB RX FIFO patch cleanly."
+    fi
+fi
+
 echo "=== 3. Configuring Kernel (sunxi_defconfig base) ==="
 make ARCH=arm sunxi_defconfig
 
