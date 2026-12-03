@@ -58,13 +58,14 @@ exec /sbin/init
 EOF
 chmod +x init
 
-# Create inittab
+# Create inittab (triple console: 10-Pin UART2 + LCD Screen + USB Virtual Serial)
 cat << 'EOF' > etc/inittab
 ::sysinit:/etc/init.d/rcS
 ttyS0::respawn:-/bin/sh
 tty0::respawn:-/bin/sh
+::respawn:/usr/bin/usbconsole
 ::ctrlaltdel:/sbin/reboot
-::shutdown:/bin/umount -a -
+::shutdown:/bin/umount -a -r
 EOF
 
 # Create init.d/rcS
@@ -86,8 +87,27 @@ configfs        /sys/kernel/config configfs defaults          0       0
 /dev/mmcblk0p1  /boot              vfat     defaults,noatime  0       0
 EOF
 
-# Create /usr/bin/usbmode helper for dynamic Host/Peripheral/Gadget switching
+# Create /usr/bin/autologin & /usr/bin/usbconsole for automatic USB Serial (ttyGS0) login
 mkdir -p usr/bin
+cat << 'EOF' > usr/bin/autologin
+#!/bin/sh
+exec /bin/sh -l
+EOF
+chmod +x usr/bin/autologin
+
+cat << 'EOF' > usr/bin/usbconsole
+#!/bin/sh
+# Silently wait for /dev/ttyGS0 (e.g. while USB is in udisk/net/host/off mode)
+while [ ! -c /dev/ttyGS0 ]; do
+    sleep 2
+done
+mkdir -p /var/run
+echo $$ > /var/run/usbconsole.pid
+exec /sbin/getty -L -i -n -l /usr/bin/autologin 115200 ttyGS0 vt100 2>/dev/null
+EOF
+chmod +x usr/bin/usbconsole
+
+# Create /usr/bin/usbmode helper for dynamic Host/Peripheral/Gadget switching
 cat << 'EOF' > usr/bin/usbmode
 #!/bin/sh
 # USB OTG Dual-Role & ConfigFS Gadget switcher for Ender 3 S1 Screen (F1C100s)
@@ -114,6 +134,15 @@ ensure_configfs() {
 }
 
 cleanup_gadget() {
+    # Cleanly release /dev/ttyGS0 shell if running (unless invoked from inside ttyGS0 itself)
+    if [ -f /var/run/usbconsole.pid ]; then
+        UPID="$(cat /var/run/usbconsole.pid 2>/dev/null || true)"
+        if [ -n "$UPID" ] && [ "$UPID" != "$$" ] && [ "$UPID" != "$PPID" ]; then
+            kill "$UPID" 2>/dev/null || true
+            sleep 1
+        fi
+        rm -f /var/run/usbconsole.pid
+    fi
     if [ -d "$G" ]; then
         echo "" > "$G/UDC" 2>/dev/null || true
         rm -f "$G"/configs/c.1/*.usb0 2>/dev/null || true
