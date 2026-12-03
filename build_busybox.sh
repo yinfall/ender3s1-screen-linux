@@ -115,6 +115,16 @@ cat << 'EOF' > usr/bin/usbmode
 CFGFS="/sys/kernel/config"
 G="$CFGFS/usb_gadget/g1"
 
+# If invoked from USB serial (/dev/ttyGS0) to switch USB mode, detach into a new session
+# so disconnecting ttyGS0 does not kill this script halfway via SIGHUP.
+CUR_TTY="$(tty 2>/dev/null || true)"
+if [ "$CUR_TTY" = "/dev/ttyGS0" ] && [ -n "$1" ] && [ "$1" != "status" ] && [ -z "$USBMODE_DETACHED" ]; then
+    echo "Notice: Switching USB mode from USB serial will disconnect this COM port in 1s..."
+    setsid sh -c 'trap "" HUP; sleep 1; USBMODE_DETACHED=1 exec "$@"' _ "$0" "$@" </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+trap '' HUP
+
 find_musb_mode() {
     for f in /sys/devices/platform/soc/1c13000.usb/musb-hdrc.*/mode; do
         if [ -e "$f" ]; then
@@ -134,7 +144,7 @@ ensure_configfs() {
 }
 
 cleanup_gadget() {
-    # Cleanly release /dev/ttyGS0 shell if running (unless invoked from inside ttyGS0 itself)
+    # Cleanly release /dev/ttyGS0 shell if running
     if [ -f /var/run/usbconsole.pid ]; then
         UPID="$(cat /var/run/usbconsole.pid 2>/dev/null || true)"
         if [ -n "$UPID" ] && [ "$UPID" != "$$" ] && [ "$UPID" != "$PPID" ]; then
@@ -165,6 +175,7 @@ setup_base_gadget() {
     VID="$1"
     PID="$2"
     PROD="$3"
+    SER="$4"
     ensure_configfs
     mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
     echo "$VID" > "$G/idVendor"
@@ -173,7 +184,7 @@ setup_base_gadget() {
     echo 0x0200 > "$G/bcdUSB"
     echo "Creality-Linux" > "$G/strings/0x409/manufacturer"
     echo "$PROD" > "$G/strings/0x409/product"
-    echo "E3S1-F1C100S" > "$G/strings/0x409/serialnumber"
+    echo "$SER" > "$G/strings/0x409/serialnumber"
     echo 250 > "$G/configs/c.1/MaxPower"
 }
 
@@ -219,46 +230,76 @@ case "$1" in
             echo "Error: No UDC device found!"
             exit 1
         fi
-        setup_base_gadget 0x1d6b 0x0104 "Ender3S1 USB Serial"
+        setup_base_gadget 0x1d6b 0x0104 "Ender3S1 USB Serial" "E3S1-SER-01"
         echo 0x02 > "$G/bDeviceClass"
         echo "CDC ACM Serial" > "$G/configs/c.1/strings/0x409/configuration"
         mkdir -p "$G/functions/acm.usb0"
         ln -s "$G/functions/acm.usb0" "$G/configs/c.1/"
         echo "$UDC_NAME" > "$G/UDC"
         echo "USB Gadget active: Virtual Serial (CDC ACM) on /dev/ttyGS0"
-        echo "Tip: Test with 'echo hello > /dev/ttyGS0' or open the COM port on PC."
         ;;
     udisk)
         BACKING="${2:-/dev/mmcblk0p1}"
         cleanup_gadget
         if [ "$BACKING" = "/dev/mmcblk0p1" ]; then
             sync
-            umount /boot 2>/dev/null || true
+            umount /boot 2>/dev/null || umount -l /boot 2>/dev/null || true
+        fi
+        if [ ! -e "$BACKING" ]; then
+            echo "Error: Backing storage $BACKING not found!"
+            exit 1
         fi
         [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
         if [ -z "$UDC_NAME" ]; then
             echo "Error: No UDC device found!"
             exit 1
         fi
-        setup_base_gadget 0x1d6b 0x0105 "Ender3S1 USB Storage"
+        setup_base_gadget 0x1d6b 0x0105 "Ender3S1 USB Storage" "E3S1-MSC-01"
         echo "USB Mass Storage" > "$G/configs/c.1/strings/0x409/configuration"
         mkdir -p "$G/functions/mass_storage.usb0"
+        # Critical for Allwinner sunxi-musb + Windows compatibility: disable STALL and FUA
+        echo 0 > "$G/functions/mass_storage.usb0/stall"
         echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable"
         echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro"
+        echo 1 > "$G/functions/mass_storage.usb0/lun.0/nofua"
         echo "$BACKING" > "$G/functions/mass_storage.usb0/lun.0/file"
         ln -s "$G/functions/mass_storage.usb0" "$G/configs/c.1/"
         echo "$UDC_NAME" > "$G/UDC"
-        echo "USB Gadget active: Mass Storage exposing $BACKING"
+        echo "USB Gadget active: Mass Storage (stall=0) exposing $BACKING"
         echo "Tip: Safely eject on PC, then run 'usbmode off' to remount /boot."
         ;;
     net)
+        # CDC NCM: Native plug-and-play driver on Windows 10/11 (UsbNcm.sys), Linux, and macOS
         cleanup_gadget
         [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
         if [ -z "$UDC_NAME" ]; then
             echo "Error: No UDC device found!"
             exit 1
         fi
-        setup_base_gadget 0x1d6b 0x0104 "Ender3S1 USB Ethernet"
+        setup_base_gadget 0x1d6b 0x0106 "Ender3S1 USB NCM Net" "E3S1-NCM-01"
+        echo 0xEF > "$G/bDeviceClass"
+        echo 0x02 > "$G/bDeviceSubClass"
+        echo 0x01 > "$G/bDeviceProtocol"
+        echo "CDC NCM Ethernet" > "$G/configs/c.1/strings/0x409/configuration"
+        mkdir -p "$G/functions/ncm.usb0"
+        echo "02:e3:51:00:00:02" > "$G/functions/ncm.usb0/dev_addr"
+        echo "02:e3:51:00:00:01" > "$G/functions/ncm.usb0/host_addr"
+        ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+        echo "$UDC_NAME" > "$G/UDC"
+        sleep 1
+        ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null || true
+        echo "USB Gadget active: CDC NCM Ethernet (Board IP: 192.168.7.2/24)"
+        echo "Tip: Set PC USB NCM adapter IP to 192.168.7.1 and ping 192.168.7.2."
+        ;;
+    rndis)
+        # Legacy RNDIS fallback with dedicated PID (0x0107) and Windows MSFT100 OS descriptors
+        cleanup_gadget
+        [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+        if [ -z "$UDC_NAME" ]; then
+            echo "Error: No UDC device found!"
+            exit 1
+        fi
+        setup_base_gadget 0x1d6b 0x0107 "Ender3S1 USB RNDIS" "E3S1-RND-01"
         echo 0xEF > "$G/bDeviceClass"
         echo 0x02 > "$G/bDeviceSubClass"
         echo 0x01 > "$G/bDeviceProtocol"
@@ -267,6 +308,8 @@ case "$1" in
         echo "MSFT100" > "$G/os_desc/qw_sign"
         echo "RNDIS Network" > "$G/configs/c.1/strings/0x409/configuration"
         mkdir -p "$G/functions/rndis.usb0"
+        echo "02:e3:51:00:01:02" > "$G/functions/rndis.usb0/dev_addr"
+        echo "02:e3:51:00:01:01" > "$G/functions/rndis.usb0/host_addr"
         echo "RNDIS" > "$G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id"
         echo "5162001" > "$G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id"
         ln -s "$G/functions/rndis.usb0" "$G/configs/c.1/"
@@ -275,14 +318,13 @@ case "$1" in
         sleep 1
         ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null || true
         echo "USB Gadget active: RNDIS Ethernet (Board IP: 192.168.7.2/24)"
-        echo "Tip: Set PC USB Ethernet IP to 192.168.7.1 and ping 192.168.7.2."
         ;;
     off)
         cleanup_gadget
         echo "USB Gadget stopped."
         ;;
     *)
-        echo "Usage: usbmode {status|host|serial|udisk [dev]|net|off}"
+        echo "Usage: usbmode {status|host|serial|udisk [dev]|net|rndis|off}"
         exit 1
         ;;
 esac
