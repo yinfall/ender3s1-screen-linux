@@ -23,7 +23,7 @@
 - **💾 双分区持久化存储（Route E）**：
   提供标准 96MB MBR 镜像（FAT32 `/boot` + Ext4 `/` 可读写持久化存储），支持 `resize2fs` 自由扩展至任意大容量 SD 卡，改文件、装软件重启不丢失。
 - **🔌 原生 USB 2.0 OTG 主从双模（实机验证通过）**：
-  焊出主板 `J3` 隐藏焊盘即可获得高速 USB 2.0；系统内置 `usbmode` 一键切换工具，支持**虚拟串口 (CDC ACM)**、**免驱 U 盘 (Mass Storage)**、**虚拟网卡 (RNDIS)** 与 **Host 主机模式**（外接键鼠/U 盘）。
+  焊出主板 `J3` 隐藏焊盘即可获得高速 USB 2.0；系统内置 `usbmode` 一键切换工具，支持**虚拟串口 (CDC ACM)**、**免驱 U 盘 + 串口**、**CDC NCM 网卡 + 串口** 与 **Host 主机模式**（外接键鼠/U 盘）。
 - **🤖 GitHub Actions 全自动云端构建**：
   集成 GitHub CI/CD 工作流，云端全自动编译 U-Boot、Linux 内核并打包为仅 **~7MB** 的极小 Zip 压缩包，免去本地配置工具链的繁琐步骤。
 - **🖱️ Rufus 一键傻瓜式烧录**：
@@ -137,12 +137,9 @@ sudo apt-get install -y gcc-arm-linux-gnueabi build-essential git bison flex lib
 ```bash
 usbmode status    # 查看当前 USB 主从状态、UDC 连接状态及接入设备
 usbmode serial    # 切换为 USB 虚拟串口 (/dev/ttyGS0，开机默认，支持免密登录)
-usbmode udisk     # 切换为免驱 U 盘（将 SD 卡 BOOT 分区直接映射给电脑读写，stall=0 兼容 Windows）
-usbmode net       # 切换为 CDC NCM USB 网卡（Win10/11 原生免驱 + 自动 DHCP，板子 IP: 192.168.7.2）
+usbmode udisk     # 切换为「免驱 U 盘 + 虚拟串口」二合一模式（将 SD 卡 BOOT 分区映射给电脑读写，串口保持在线）
+usbmode net       # 切换为「CDC NCM 网卡 + 虚拟串口」二合一模式（Win10/11 原生免驱 + 自动 DHCP，板子 IP: 192.168.7.2，串口保持在线）
 usbmode rndis     # 切换为传统 RNDIS USB 网卡（备用，IP: 192.168.7.2/24）
-usbmode combo     # 二合一复合模式：默认「虚拟串口 + 免驱 U 盘」同时在线
-usbmode combo net # 二合一复合模式：「虚拟串口 + CDC NCM 网卡」同时在线
-usbmode combo netdisk # 二合一复合模式：「CDC NCM 网卡 + 免驱 U 盘」同时在线
 usbmode host      # 切换为 Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
 usbmode off       # 停止模拟并自动重新挂载 /boot
 ```
@@ -155,7 +152,7 @@ usbmode off       # 停止模拟并自动重新挂载 /boot
 - [x] **Linux 6.6 LTS 内核与 1.8 秒极速开机**
 - [x] **480×272 并行 RGB LCD 屏幕终端驱动**
 - [x] **Ext4 双分区读写持久化存储**
-- [x] **USB OTG 焊盘引出 (J3) 与主从双模驱动**：已实机验证通过，内置 `usbmode` 支持虚拟串口、免驱 U 盘、RNDIS 网卡与 Host 外设
+- [x] **USB OTG 焊盘引出 (J3) 与主从双模驱动**：已实机验证通过，内置 `usbmode` 支持虚拟串口、U 盘+串口、CDC NCM 网卡+串口与 Host 外设
 - [ ] **旋钮硬件接入**：通过跳线将板载旋转编码器（A/B/ENT）接入 Port E 中断引脚，配合 `uEnv.txt` 动态切换 DTB 启用 Linux `rotary-encoder` 驱动
 - [ ] **LVGL 9.x 现代化 GUI 桌面**：
   - 📷 **复古电子相册**（USB 拖拽传图，平滑幻灯片）
