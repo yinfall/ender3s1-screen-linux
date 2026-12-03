@@ -341,12 +341,112 @@ case "$1" in
         start_usb_net_ip
         echo "USB Gadget active: RNDIS Ethernet (Board IP: 192.168.7.2/24, DHCP enabled)"
         ;;
+    combo)
+        # Composite 2-in-1 gadgets (strictly within F1C100s 4KB OTG SRAM D: <= 4 IN / 2 OUT EPs)
+        SUB="${2:-udisk}"
+        case "$SUB" in
+            udisk|disk|serial+udisk)
+                BACKING="${3:-/dev/mmcblk0p1}"
+                cleanup_gadget
+                if [ "$BACKING" = "/dev/mmcblk0p1" ]; then
+                    sync
+                    umount /boot 2>/dev/null || umount -l /boot 2>/dev/null || true
+                fi
+                if [ ! -e "$BACKING" ]; then
+                    echo "Error: Backing storage $BACKING not found!"
+                    exit 1
+                fi
+                [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+                if [ -z "$UDC_NAME" ]; then
+                    echo "Error: No UDC device found!"
+                    exit 1
+                fi
+                setup_base_gadget 0x1d6b 0x0108 "Ender3S1 Serial+Disk" "E3S1-CMB-SD"
+                echo 0xEF > "$G/bDeviceClass"
+                echo 0x02 > "$G/bDeviceSubClass"
+                echo 0x01 > "$G/bDeviceProtocol"
+                echo "Serial + Mass Storage" > "$G/configs/c.1/strings/0x409/configuration"
+                mkdir -p "$G/functions/acm.usb0" "$G/functions/mass_storage.usb0"
+                echo 0 > "$G/functions/mass_storage.usb0/stall"
+                echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable"
+                echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro"
+                echo 1 > "$G/functions/mass_storage.usb0/lun.0/nofua"
+                echo "$BACKING" > "$G/functions/mass_storage.usb0/lun.0/file"
+                ln -s "$G/functions/acm.usb0" "$G/configs/c.1/"
+                ln -s "$G/functions/mass_storage.usb0" "$G/configs/c.1/"
+                echo "$UDC_NAME" > "$G/UDC"
+                echo "USB Combo active: Virtual Serial (/dev/ttyGS0) + Mass Storage ($BACKING)"
+                ;;
+            net|serial+net)
+                cleanup_gadget
+                [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+                if [ -z "$UDC_NAME" ]; then
+                    echo "Error: No UDC device found!"
+                    exit 1
+                fi
+                setup_base_gadget 0x1d6b 0x0109 "Ender3S1 Serial+Net" "E3S1-CMB-SN"
+                echo 0xEF > "$G/bDeviceClass"
+                echo 0x02 > "$G/bDeviceSubClass"
+                echo 0x01 > "$G/bDeviceProtocol"
+                echo "Serial + CDC NCM Net" > "$G/configs/c.1/strings/0x409/configuration"
+                mkdir -p "$G/functions/ncm.usb0" "$G/functions/acm.usb0"
+                echo "02:e3:51:00:02:02" > "$G/functions/ncm.usb0/dev_addr"
+                echo "02:e3:51:00:02:01" > "$G/functions/ncm.usb0/host_addr"
+                ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+                ln -s "$G/functions/acm.usb0" "$G/configs/c.1/"
+                echo "$UDC_NAME" > "$G/UDC"
+                sleep 1
+                start_usb_net_ip
+                echo "USB Combo active: Virtual Serial (/dev/ttyGS0) + CDC NCM Net (192.168.7.2, DHCP)"
+                ;;
+            netdisk|net+udisk)
+                BACKING="${3:-/dev/mmcblk0p1}"
+                cleanup_gadget
+                if [ "$BACKING" = "/dev/mmcblk0p1" ]; then
+                    sync
+                    umount /boot 2>/dev/null || umount -l /boot 2>/dev/null || true
+                fi
+                if [ ! -e "$BACKING" ]; then
+                    echo "Error: Backing storage $BACKING not found!"
+                    exit 1
+                fi
+                [ -n "$MUSB_MODE" ] && echo peripheral > "$MUSB_MODE"
+                if [ -z "$UDC_NAME" ]; then
+                    echo "Error: No UDC device found!"
+                    exit 1
+                fi
+                setup_base_gadget 0x1d6b 0x010a "Ender3S1 Net+Disk" "E3S1-CMB-ND"
+                echo 0xEF > "$G/bDeviceClass"
+                echo 0x02 > "$G/bDeviceSubClass"
+                echo 0x01 > "$G/bDeviceProtocol"
+                echo "CDC NCM + Mass Storage" > "$G/configs/c.1/strings/0x409/configuration"
+                mkdir -p "$G/functions/ncm.usb0" "$G/functions/mass_storage.usb0"
+                echo "02:e3:51:00:03:02" > "$G/functions/ncm.usb0/dev_addr"
+                echo "02:e3:51:00:03:01" > "$G/functions/ncm.usb0/host_addr"
+                echo 0 > "$G/functions/mass_storage.usb0/stall"
+                echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable"
+                echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro"
+                echo 1 > "$G/functions/mass_storage.usb0/lun.0/nofua"
+                echo "$BACKING" > "$G/functions/mass_storage.usb0/lun.0/file"
+                ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+                ln -s "$G/functions/mass_storage.usb0" "$G/configs/c.1/"
+                echo "$UDC_NAME" > "$G/UDC"
+                sleep 1
+                start_usb_net_ip
+                echo "USB Combo active: CDC NCM Net (192.168.7.2, DHCP) + Mass Storage ($BACKING)"
+                ;;
+            *)
+                echo "Usage: usbmode combo {udisk [dev]|net|netdisk [dev]}"
+                exit 1
+                ;;
+        esac
+        ;;
     off)
         cleanup_gadget
         echo "USB Gadget stopped."
         ;;
     *)
-        echo "Usage: usbmode {status|host|serial|udisk [dev]|net|rndis|off}"
+        echo "Usage: usbmode {status|host|serial|udisk [dev]|net|rndis|combo [udisk|net|netdisk]|off}"
         exit 1
         ;;
 esac

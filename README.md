@@ -140,6 +140,9 @@ usbmode serial    # 切换为 USB 虚拟串口 (/dev/ttyGS0，开机默认，支
 usbmode udisk     # 切换为免驱 U 盘（将 SD 卡 BOOT 分区直接映射给电脑读写，stall=0 兼容 Windows）
 usbmode net       # 切换为 CDC NCM USB 网卡（Win10/11 原生免驱 + 自动 DHCP，板子 IP: 192.168.7.2）
 usbmode rndis     # 切换为传统 RNDIS USB 网卡（备用，IP: 192.168.7.2/24）
+usbmode combo     # 二合一复合模式：默认「虚拟串口 + 免驱 U 盘」同时在线
+usbmode combo net # 二合一复合模式：「虚拟串口 + CDC NCM 网卡」同时在线
+usbmode combo netdisk # 二合一复合模式：「CDC NCM 网卡 + 免驱 U 盘」同时在线
 usbmode host      # 切换为 Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
 usbmode off       # 停止模拟并自动重新挂载 /boot
 ```
