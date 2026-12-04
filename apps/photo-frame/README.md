@@ -18,19 +18,17 @@ make
 
 ## 快速部署与运行（无需重启或重编内核）
 
-板子开机默认开启 `usbmode net`（IP: `192.168.7.2`），可通过网络秒传到板子运行：
+板子开机默认开启 `usbmode net`（`COM` 串口 + `192.168.7.2` USB 网卡）。在 Windows 端（关闭串口工具后）一行命令即可 ~0.4 秒推送并点亮屏幕：
 
-```bash
-# 1. 板子串口端开启接收：
-nc -l -p 18080 > /tmp/photo-frame && chmod +x /tmp/photo-frame
+```powershell
+# 1. 显示内置 480x272 全彩测试图
+python apps/photo-frame/deploy.py --demo
 
-# 2. PC/WSL 端推送可执行文件：
-nc -w 2 192.168.7.2 18080 < photo-frame
-
-# 3. 板子上运行演示画面或播放图片目录：
-/tmp/photo-frame --demo
-/tmp/photo-frame /mnt/photos --interval 5
+# 2. 推送并显示本地 BMP/PPM 图片
+python apps/photo-frame/deploy.py C:\path\to\photo.bmp
 ```
+
+> 注：WSL2 默认使用独立虚拟网卡，无法直接访问 Windows 侧的 USB `192.168.7.2` 网卡，因此建议在 WSL 里 `make` 编译、在 Windows 侧运行 `deploy.py` 推送。
 
 ## 后续扩展方向
 

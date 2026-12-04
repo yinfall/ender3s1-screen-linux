@@ -27,7 +27,7 @@
 typedef struct {
     int fd;
     uint8_t *mem;
-    size_t mem_size;
+    size_t frame_size;
     struct fb_var_screeninfo vinfo;
     struct fb_fix_screeninfo finfo;
 } Framebuffer;
@@ -45,23 +45,6 @@ static void handle_signal(int sig) {
     g_running = 0;
 }
 
-static void set_tty_cursor(int visible) {
-    int fd = open("/dev/tty0", O_WRONLY);
-    if (fd >= 0) {
-        const char *seq = visible ? "\033[?25h" : "\033[?25l";
-        ssize_t unused = write(fd, seq, strlen(seq));
-        (void)unused;
-        close(fd);
-    }
-    int cfd = open("/sys/class/graphics/fbcon/cursor_blink", O_WRONLY);
-    if (cfd >= 0) {
-        const char *val = visible ? "1\n" : "0\n";
-        ssize_t unused = write(cfd, val, strlen(val));
-        (void)unused;
-        close(cfd);
-    }
-}
-
 static int fb_open(Framebuffer *fb, const char *dev) {
     memset(fb, 0, sizeof(*fb));
     fb->fd = open(dev, O_RDWR);
@@ -75,26 +58,39 @@ static int fb_open(Framebuffer *fb, const char *dev) {
         close(fb->fd);
         return -1;
     }
-    fb->mem_size = (size_t)fb->finfo.smem_len;
-    fb->mem = mmap(NULL, fb->mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, fb->fd, 0);
-    if (fb->mem == MAP_FAILED) {
-        perror("mmap framebuffer");
+    fb->frame_size = (size_t)fb->finfo.line_length * (size_t)fb->vinfo.yres;
+    fb->mem = calloc(1, fb->frame_size);
+    if (!fb->mem) {
+        perror("alloc backbuffer");
         close(fb->fd);
         return -1;
     }
-    fprintf(stderr, "FB: %ux%u, %u bpp, stride=%u, R(%u/%u) G(%u/%u) B(%u/%u)\n",
+    fprintf(stderr, "FB: %ux%u, %u bpp, stride=%u, smem=%u, R(%u/%u) G(%u/%u) B(%u/%u)\n",
             fb->vinfo.xres, fb->vinfo.yres, fb->vinfo.bits_per_pixel,
-            fb->finfo.line_length,
+            fb->finfo.line_length, fb->finfo.smem_len,
             fb->vinfo.red.offset, fb->vinfo.red.length,
             fb->vinfo.green.offset, fb->vinfo.green.length,
             fb->vinfo.blue.offset, fb->vinfo.blue.length);
     return 0;
 }
 
-static void fb_close(Framebuffer *fb) {
-    if (fb->mem && fb->mem != MAP_FAILED) {
-        munmap(fb->mem, fb->mem_size);
+static int fb_present(const Framebuffer *fb) {
+    size_t written = 0;
+    while (written < fb->frame_size) {
+        ssize_t n = pwrite(fb->fd, fb->mem + written, fb->frame_size - written, (off_t)written);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            perror("pwrite framebuffer");
+            return -1;
+        }
+        if (n == 0) break;
+        written += (size_t)n;
     }
+    return 0;
+}
+
+static void fb_close(Framebuffer *fb) {
+    free(fb->mem);
     if (fb->fd >= 0) {
         close(fb->fd);
     }
@@ -390,6 +386,7 @@ static int run_slideshow(const Framebuffer *fb, const char *dir_path, int interv
         if (load_image(files[idx], &img) == 0) {
             fprintf(stderr, "[%zu/%zu] %s (%dx%d)\n", idx + 1, count, files[idx], img.width, img.height);
             fb_draw_image_fit(fb, &img);
+            fb_present(fb);
             free(img.rgb);
         } else {
             fprintf(stderr, "Failed to load: %s\n", files[idx]);
@@ -443,12 +440,12 @@ int main(int argc, char **argv) {
     Framebuffer fb;
     if (fb_open(&fb, "/dev/fb0") < 0) return 1;
 
-    set_tty_cursor(0);
     int ret = 0;
 
     if (demo) {
         fb_draw_demo(&fb);
-        fprintf(stderr, "Demo pattern rendered on /dev/fb0.\n");
+        ret = fb_present(&fb) < 0 ? 1 : 0;
+        if (ret == 0) fprintf(stderr, "Demo pattern rendered on /dev/fb0.\n");
     } else if (target) {
         struct stat st;
         if (stat(target, &st) != 0) {
@@ -461,6 +458,7 @@ int main(int argc, char **argv) {
             if (load_image(target, &img) == 0) {
                 fprintf(stderr, "Displaying %s (%dx%d)...\n", target, img.width, img.height);
                 fb_draw_image_fit(&fb, &img);
+                ret = fb_present(&fb) < 0 ? 1 : 0;
                 free(img.rgb);
             } else {
                 fprintf(stderr, "Failed to decode image: %s\n", target);
@@ -472,7 +470,6 @@ int main(int argc, char **argv) {
         ret = 1;
     }
 
-    if (ret != 0) set_tty_cursor(1);
     fb_close(&fb);
     return ret;
 }
