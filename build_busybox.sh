@@ -72,6 +72,8 @@ EOF
 cat << 'EOF' > etc/init.d/rcS
 #!/bin/sh
 mount -a 2>/dev/null
+# Auto-initialize/mount TF card free space as FAT32 /mnt/photos (PHOTOS)
+/usr/bin/init-photos >/dev/null 2>&1 || true
 # Auto-enable USB Serial + CDC NCM Net (2-in-1) on boot in background to keep 1.8s boot speed
 /usr/bin/usbmode net >/dev/null 2>&1 &
 EOF
@@ -106,6 +108,75 @@ echo $$ > /var/run/usbconsole.pid
 exec /sbin/getty -L -i -n -l /usr/bin/autologin 115200 ttyGS0 vt100 2>/dev/null
 EOF
 chmod +x usr/bin/usbconsole
+
+cat << 'EOF' > usr/bin/init-photos
+#!/bin/sh
+# Safely claim remaining unallocated TF card space as Partition 3 (FAT32, label PHOTOS)
+# and mount it at /mnt/photos. Does NOT touch p1 (/boot) or p2 (Ext4).
+
+set -e
+MOUNT_DIR="/mnt/photos"
+mkdir -p "$MOUNT_DIR"
+
+mount_photos() {
+    if [ -b /dev/mmcblk0p3 ] && ! grep -q " $MOUNT_DIR " /proc/mounts; then
+        mount -t vfat -o iocharset=utf8,shortname=mixed,noatime /dev/mmcblk0p3 "$MOUNT_DIR" 2>/dev/null || \
+        mount -t vfat -o noatime /dev/mmcblk0p3 "$MOUNT_DIR" 2>/dev/null || true
+    fi
+}
+
+if [ -b /dev/mmcblk0p3 ]; then
+    mount_photos
+    exit 0
+fi
+
+[ -b /dev/mmcblk0 ] && [ -f /sys/block/mmcblk0/mmcblk0p2/start ] || exit 0
+
+TOTAL="$(cat /sys/block/mmcblk0/size 2>/dev/null || echo 0)"
+P2_START="$(cat /sys/block/mmcblk0/mmcblk0p2/start 2>/dev/null || echo 0)"
+P2_SIZE="$(cat /sys/block/mmcblk0/mmcblk0p2/size 2>/dev/null || echo 0)"
+P3_START=$((P2_START + P2_SIZE))
+FREE_SECTORS=$((TOTAL - P3_START))
+
+# Need at least 16MB (32768 sectors) free space
+if [ "$FREE_SECTORS" -lt 32768 ]; then
+    echo "init-photos: Less than 16MB free space on TF card ($FREE_SECTORS sectors); skipping."
+    exit 0
+fi
+
+echo "init-photos: Claiming $((FREE_SECTORS / 2048)) MB free TF card space as FAT32 /dev/mmcblk0p3 (PHOTOS)..."
+sync
+BOOT_WAS_MOUNTED=0
+if grep -q " /boot " /proc/mounts; then
+    BOOT_WAS_MOUNTED=1
+    umount /boot 2>/dev/null || true
+fi
+
+# Create primary partition 3 (W95 FAT32 LBA, type 'c') explicitly starting AFTER p2 ($P3_START)
+# CRITICAL: Never leave First Sector blank — BusyBox fdisk defaults to sector 16 (U-Boot area)!
+printf "n\np\n3\n%s\n\nt\n3\nc\nw\n" "$P3_START" | fdisk -u /dev/mmcblk0 >/dev/null 2>&1 || true
+
+# Wait up to 3 seconds for kernel to register /dev/mmcblk0p3
+i=0
+while [ ! -b /dev/mmcblk0p3 ] && [ "$i" -lt 6 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ "$BOOT_WAS_MOUNTED" = "1" ] && ! grep -q " /boot " /proc/mounts; then
+    mount /dev/mmcblk0p1 /boot 2>/dev/null || true
+fi
+
+if [ ! -b /dev/mmcblk0p3 ]; then
+    echo "init-photos: Partition created; reboot once to activate /dev/mmcblk0p3."
+    exit 0
+fi
+
+mkfs.vfat -n PHOTOS /dev/mmcblk0p3 >/dev/null 2>&1
+mount_photos
+echo "init-photos: Ready! /dev/mmcblk0p3 mounted at $MOUNT_DIR ($(df -h "$MOUNT_DIR" | awk 'NR==2{print $2}'))"
+EOF
+chmod +x usr/bin/init-photos
 
 # Create /usr/bin/usbmode helper for dynamic Host/Peripheral/Gadget switching
 cat << 'EOF' > usr/bin/usbmode
@@ -174,9 +245,14 @@ cleanup_gadget() {
         rmdir "$G/strings/0x409" 2>/dev/null || true
         rmdir "$G" 2>/dev/null || true
     fi
-    # Remount /boot if it was unmounted for udisk mode
+    # Remount /boot and /mnt/photos if they were unmounted for udisk mode
     if [ -b /dev/mmcblk0p1 ] && ! grep -q " /boot " /proc/mounts; then
         mount /dev/mmcblk0p1 /boot 2>/dev/null || true
+    fi
+    if [ -b /dev/mmcblk0p3 ] && ! grep -q " /mnt/photos " /proc/mounts; then
+        mkdir -p /mnt/photos
+        mount -t vfat -o iocharset=utf8,shortname=mixed,noatime /dev/mmcblk0p3 /mnt/photos 2>/dev/null || \
+        mount -t vfat -o noatime /dev/mmcblk0p3 /mnt/photos 2>/dev/null || true
     fi
 }
 
@@ -266,11 +342,32 @@ case "$1" in
         ;;
     udisk)
         # Composite Serial + Mass Storage (PID 0x0108, keeps /dev/ttyGS0 console always available)
-        BACKING="${2:-/dev/mmcblk0p1}"
+        # Defaults to /dev/mmcblk0p3 (PHOTOS) if present, otherwise /dev/mmcblk0p1 (/boot).
+        case "$2" in
+            "")
+                if [ -b /dev/mmcblk0p3 ]; then
+                    BACKING="/dev/mmcblk0p3"
+                else
+                    BACKING="/dev/mmcblk0p1"
+                fi
+                ;;
+            photos|photo|p3)
+                BACKING="/dev/mmcblk0p3"
+                ;;
+            boot|p1)
+                BACKING="/dev/mmcblk0p1"
+                ;;
+            *)
+                BACKING="$2"
+                ;;
+        esac
         cleanup_gadget
         if [ "$BACKING" = "/dev/mmcblk0p1" ]; then
             sync
             umount /boot 2>/dev/null || umount -l /boot 2>/dev/null || true
+        elif [ "$BACKING" = "/dev/mmcblk0p3" ]; then
+            sync
+            umount /mnt/photos 2>/dev/null || umount -l /mnt/photos 2>/dev/null || true
         fi
         if [ ! -e "$BACKING" ]; then
             echo "Error: Backing storage $BACKING not found!"
@@ -297,7 +394,7 @@ case "$1" in
         ln -s "$G/functions/mass_storage.usb0" "$G/configs/c.1/"
         echo "$UDC_NAME" > "$G/UDC"
         echo "USB Gadget active: Virtual Serial (/dev/ttyGS0) + Mass Storage ($BACKING)"
-        echo "Tip: Safely eject on PC, then run 'usbmode serial' or 'usbmode off' to remount /boot."
+        echo "Tip: Copy files on PC, safely eject, then run 'usbmode net' to remount."
         ;;
     net)
         # Composite Serial + CDC NCM (PID 0x0109, native Win10/11 UsbNcm.sys + auto DHCP + /dev/ttyGS0)
@@ -356,12 +453,20 @@ case "$1" in
         echo "USB Gadget stopped."
         ;;
     *)
-        echo "Usage: usbmode {status|host|serial|udisk [dev]|net|rndis|off}"
+        echo "Usage: usbmode {status|host|serial|udisk [photos|boot|dev]|net|rndis|off}"
         exit 1
         ;;
 esac
 EOF
 chmod +x usr/bin/usbmode
+
+# Build & install photo-frame app into /usr/bin/photo-frame if present
+if [ -f "$REPO_DIR/apps/photo-frame/Makefile" ]; then
+    echo "=== 5.5. Building & Installing photo-frame ==="
+    make -C "$REPO_DIR/apps/photo-frame"
+    cp "$REPO_DIR/apps/photo-frame/photo-frame" "$ROOTFS/usr/bin/photo-frame"
+    chmod +x "$ROOTFS/usr/bin/photo-frame"
+fi
 
 # Static device nodes fallback
 cd "$ROOTFS/dev"
