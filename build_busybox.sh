@@ -70,6 +70,12 @@ EOF
 cat << 'EOF' > etc/init.d/rcS
 #!/bin/sh
 mount -a 2>/dev/null
+# Mount Ext4 Partition 2 as /mnt/cache for libjpeg progressive JPEG backing store (prevents OOM on 4K photos)
+mkdir -p /mnt/cache
+if [ -b /dev/mmcblk0p2 ]; then
+    mount -o noatime /dev/mmcblk0p2 /mnt/cache 2>/dev/null || true
+    rm -f /mnt/cache/JPG* 2>/dev/null || true
+fi
 # Auto-initialize/mount TF card free space as FAT32 /mnt/photos (PHOTOS)
 /usr/bin/init-photos >/dev/null 2>&1 || true
 # Auto-enable USB Serial + CDC NCM Net (2-in-1) on boot in background to keep 1.8s boot speed

@@ -1,2 +1,4 @@
 photo-frame
 *.o
+third_party/libjpeg/
+

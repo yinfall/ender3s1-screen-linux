@@ -1,17 +1,21 @@
 CROSS_COMPILE ?= arm-linux-gnueabi-
 CC            := $(CROSS_COMPILE)gcc
-CFLAGS        := -O2 -Wall -Wextra -std=gnu11 -Ithird_party
+CFLAGS        := -O2 -Wall -Wextra -std=gnu11 -Ithird_party -Ithird_party/libjpeg
 LDFLAGS       := -static -lm
 
 TARGET        := photo-frame
-SRCS          := main.c third_party/tjpgd.c third_party/pngle.c third_party/miniz.c
+LIBJPEG       := third_party/libjpeg/libjpeg.a
+SRCS          := main.c third_party/pngle.c third_party/miniz.c
 
 .PHONY: all clean
 
 all: $(TARGET)
 
-$(TARGET): $(SRCS) third_party/stb_image.h third_party/tjpgd.h third_party/tjpgdcnf.h third_party/pngle.h
-	$(CC) $(CFLAGS) -Wno-unused-function -o $@ $(SRCS) $(LDFLAGS)
+$(LIBJPEG):
+	./build_libjpeg.sh
+
+$(TARGET): $(SRCS) $(LIBJPEG) third_party/stb_image.h third_party/pngle.h
+	$(CC) $(CFLAGS) -Wno-unused-function -o $@ $(SRCS) $(LIBJPEG) $(LDFLAGS)
 	$(CROSS_COMPILE)strip $@
 	@ls -lh $@
 
