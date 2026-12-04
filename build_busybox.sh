@@ -58,11 +58,9 @@ exec /sbin/init
 EOF
 chmod +x init
 
-# Create inittab (triple console: 10-Pin UART2 + LCD Screen + USB Virtual Serial)
+# Create inittab (USB Virtual Serial console; LCD reserved cleanly for photo-frame, PE7/PE8 for encoder)
 cat << 'EOF' > etc/inittab
 ::sysinit:/etc/init.d/rcS
-ttyS0::respawn:-/bin/sh
-tty0::respawn:-/bin/sh
 ::respawn:/usr/bin/usbconsole
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/bin/umount -a -r
@@ -76,6 +74,10 @@ mount -a 2>/dev/null
 /usr/bin/init-photos >/dev/null 2>&1 || true
 # Auto-enable USB Serial + CDC NCM Net (2-in-1) on boot in background to keep 1.8s boot speed
 /usr/bin/usbmode net >/dev/null 2>&1 &
+# Auto-start photo frame slideshow on boot
+if [ -x /usr/bin/photo-frame ]; then
+    /usr/bin/photo-frame /mnt/photos --interval 8 >/var/log/photo-frame.log 2>&1 &
+fi
 EOF
 chmod +x etc/init.d/rcS
 

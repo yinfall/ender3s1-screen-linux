@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR X11)
 /*
  * Copyright 2018 Icenowy Zheng <icenowy@aosc.io>
+ * Ender-3 S1 Screen (F1C100s) - Photo Frame DTS with Rotary Encoder (PE7/PE8) & Button (PE1/J2)
  */
 
 /dts-v1/;
 #include "suniv-f1c100s.dtsi"
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 
 / {
 	model = "Creality Ender 3 S1 Screen";
@@ -19,7 +21,6 @@
 
 	aliases {
 		mmc0 = &mmc0;
-		serial0 = &uart2;
 		spi0 = &spi0;
 	};
 
@@ -27,7 +28,6 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		stdout-path = "serial0:115200n8";
 
 		framebuffer-lcd0 {
 			compatible = "allwinner,simple-framebuffer", "simple-framebuffer";
@@ -43,6 +43,28 @@
 		regulator-name = "vcc3v3";
 		regulator-min-microvolt = <3300000>;
 		regulator-max-microvolt = <3300000>;
+	};
+
+	/* Rotary Encoder A/B wired to 10-Pin UART2 pads (PE7 / PE8) */
+	rotary_encoder: rotary-encoder {
+		compatible = "rotary-encoder";
+		gpios = <&pio 4 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>,
+			<&pio 4 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		linux,axis = <REL_X>;
+		rotary-encoder,relative-axis;
+		rotary-encoder,steps-per-period = <2>;
+	};
+
+	/* Rotary Encoder Push Button (ENT) wired to J2 pad (PE1) */
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+
+		encoder-enter {
+			label = "Encoder Enter";
+			linux,code = <KEY_ENTER>;
+			gpios = <&pio 4 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			debounce-interval = <20>;
+		};
 	};
 };
 
@@ -72,13 +94,6 @@
 	status = "okay";
 };
 
-&pio {
-	uart2_pe_pins: uart2-pe-pins {
-		pins = "PE7", "PE8";
-		function = "uart2";
-	};
-};
-
 &uart0 {
 	status = "disabled";
 };
@@ -87,10 +102,9 @@
 	status = "disabled";
 };
 
+/* Disabled so PE7/PE8 are dedicated to the rotary encoder A/B */
 &uart2 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&uart2_pe_pins>;
-	status = "okay";
+	status = "disabled";
 };
 
 &usb_otg {
