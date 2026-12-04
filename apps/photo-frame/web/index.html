@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ender-3 S1 相册管理 · 480×272</title>
+<style>
+  :root {
+    --bg: #0d1017;
+    --panel: #161b26;
+    --card: #1d2333;
+    --border: #2a3348;
+    --text: #eef2ff;
+    --muted: #8b96b0;
+    --accent: #f59e0b;
+    --accent2: #38bdf8;
+    --danger: #ef4444;
+    --ok: #22c55e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 24px 20px 60px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 16px; margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
+  }
+  .brand h1 { font-size: 22px; font-weight: 700; letter-spacing: .3px; display: flex; align-items: center; gap: 10px; }
+  .pill {
+    font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+    background: rgba(245,158,11,.15); color: var(--accent); border: 1px solid rgba(245,158,11,.35);
+  }
+  .stats { display: flex; gap: 14px; font-size: 13px; color: var(--muted); align-items: center; }
+  .stats b { color: var(--text); }
+
+  .toolbar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px; margin-bottom: 22px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .dropzone {
+    border: 2px dashed #394664; border-radius: 12px; padding: 28px 18px;
+    text-align: center; cursor: pointer; transition: .18s ease;
+    background: rgba(56,189,248,.03);
+  }
+  .dropzone.over, .dropzone:hover { border-color: var(--accent); background: rgba(245,158,11,.07); }
+  .dropzone h2 { font-size: 16px; margin-bottom: 6px; }
+  .dropzone p { font-size: 13px; color: var(--muted); }
+  input[type=file] { display: none; }
+
+  .opts {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+  }
+  .opt-group { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
+  .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); padding: 7px 13px;
+    font-size: 13px; cursor: pointer; transition: .15s;
+  }
+  .seg button.active { background: var(--accent); color: #111; font-weight: 600; }
+  .slider-wrap { display: flex; align-items: center; gap: 8px; }
+  input[type=range] { accent-color: var(--accent); width: 100px; }
+
+  .btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: .15s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { border-color: var(--accent2); color: var(--accent2); }
+  .btn.primary { background: var(--accent); color: #111; border-color: var(--accent); }
+  .btn.primary:hover { filter: brightness(1.08); color: #111; }
+  .btn.danger { color: #fca5a5; border-color: rgba(239,68,68,.35); }
+  .btn.danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .progress-box { display: none; flex-direction: column; gap: 8px; }
+  .progress-box.show { display: flex; }
+  .bar-bg { height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fg { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .15s; }
+  .log { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+
+  .grid-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
+  .grid-head h3 { font-size: 16px; }
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; display: flex; flex-direction: column; transition: transform .15s, border-color .15s;
+  }
+  .card:hover { transform: translateY(-2px); border-color: #465577; }
+  .thumb {
+    aspect-ratio: 480 / 272; background: #07090e; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; position: relative;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .badge-big {
+    position: absolute; top: 6px; right: 6px; font-size: 11px; font-weight: 700;
+    background: rgba(239,68,68,.88); color: #fff; padding: 2px 7px; border-radius: 6px;
+  }
+  .badge-ok {
+    position: absolute; top: 6px; right: 6px; font-size: 11px; font-weight: 700;
+    background: rgba(34,197,94,.85); color: #052e16; padding: 2px 7px; border-radius: 6px;
+  }
+  .meta { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .fname { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fsize { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .actions { display: flex; gap: 8px; margin-top: auto; }
+  .actions .btn { flex: 1; justify-content: center; padding: 6px 8px; font-size: 12px; }
+
+  .toast {
+    position: fixed; bottom: 24px; right: 24px; background: #1e293b; color: #fff;
+    border: 1px solid var(--accent2); padding: 10px 16px; border-radius: 10px;
+    font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.45);
+    opacity: 0; transform: translateY(10px); transition: .2s; pointer-events: none; z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>📷 Ender-3 S1 电子相册 <span class="pill">480 × 272 · PC 智能压缩</span></h1>
+    </div>
+    <div class="stats">
+      <span>照片数: <b id="stCount">-</b></span>
+      <span>可用空间: <b id="stFree">-</b></span>
+      <button class="btn" onclick="refreshList()">刷新</button>
+    </div>
+  </header>
+
+  <section class="toolbar">
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+      <h2>拖放图片到这里，或点击批量选择上传</h2>
+      <p>支持任意分辨率 JPG / PNG / WebP / GIF / AVIF —— 浏览器自动用电脑算力高质量压缩为 <b>480×272 Baseline JPG</b>（每张 ~30 KB，板子 50ms 秒开）</p>
+      <input type="file" id="fileInput" multiple accept="image/*">
+    </div>
+
+    <div class="opts">
+      <div class="opt-group">
+        <span>缩放模式:</span>
+        <div class="seg">
+          <button id="modeFit" class="active" onclick="setMode('fit')">完整居中 (Fit)</button>
+          <button id="modeFill" onclick="setMode('fill')">铺满裁切 (Fill)</button>
+        </div>
+        <div class="slider-wrap">
+          <span>画质:</span>
+          <input type="range" id="qualSlider" min="70" max="96" value="90" oninput="document.getElementById('qualVal').textContent=this.value+'%'">
+          <b id="qualVal" style="color:var(--text)">90%</b>
+        </div>
+      </div>
+      <div class="opt-group">
+        <button class="btn primary" id="btnOptimizeAll" onclick="optimizeExistingBig()">⚡ 一键压缩板子现有大图</button>
+      </div>
+    </div>
+
+    <div class="progress-box" id="progBox">
+      <div class="bar-bg"><div class="bar-fg" id="progBar"></div></div>
+      <div class="log">
+        <span id="progText">准备中...</span>
+        <span id="progSaved"></span>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid-head">
+    <h3>相册列表 (<span id="listTitleCount">0</span>)</h3>
+    <span style="font-size:12px;color:var(--muted)">标红“大图”会因超过 1280px 被板子跳过，点右上角“一键压缩”即可用电脑秒转</span>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const TARGET_W = 480;
+const TARGET_H = 272;
+let scaleMode = 'fit';
+let currentFiles = [];
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function setMode(m) {
+  scaleMode = m;
+  document.getElementById('modeFit').classList.toggle('active', m === 'fit');
+  document.getElementById('modeFill').classList.toggle('active', m === 'fill');
+}
+
+function fmtSize(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+  return (b / 1073741824).toFixed(2) + ' GB';
+}
+
+/* High-quality multi-step PC canvas compression -> 480x272 Baseline JPEG */
+async function compressImageBlob(blob, mode, quality) {
+  const bmp = await createImageBitmap(blob);
+  const sw = bmp.width, sh = bmp.height;
+
+  // Step-down intermediate canvas for sharper Lanczos-like downscaling on huge 4K images
+  let src = bmp;
+  let cw = sw, ch = sh;
+  while (cw > TARGET_W * 2 && ch > TARGET_H * 2) {
+    const nw = Math.max(TARGET_W * 2, Math.round(cw / 2));
+    const nh = Math.max(TARGET_H * 2, Math.round(ch / 2));
+    const tmp = document.createElement('canvas');
+    tmp.width = nw; tmp.height = nh;
+    const tctx = tmp.getContext('2d');
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
+    tctx.drawImage(src, 0, 0, nw, nh);
+    if (src !== bmp) src.width = 0;
+    src = tmp;
+    cw = nw; ch = nh;
+  }
+
+  const out = document.createElement('canvas');
+  out.width = TARGET_W;
+  out.height = TARGET_H;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, TARGET_W, TARGET_H);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const srcRatio = sw / sh;
+  const dstRatio = TARGET_W / TARGET_H;
+  if (mode === 'fill') {
+    let sx = 0, sy = 0, scw = cw, sch = ch;
+    if (srcRatio > dstRatio) {
+      scw = ch * dstRatio;
+      sx = (cw - scw) / 2;
+    } else {
+      sch = cw / dstRatio;
+      sy = (ch - sch) / 2;
+    }
+    ctx.drawImage(src, sx, sy, scw, sch, 0, 0, TARGET_W, TARGET_H);
+  } else {
+    let dw = TARGET_W, dh = TARGET_H;
+    if (srcRatio > dstRatio) {
+      dh = Math.round(TARGET_W / srcRatio);
+    } else {
+      dw = Math.round(TARGET_H * srcRatio);
+    }
+    const dx = Math.round((TARGET_W - dw) / 2);
+    const dy = Math.round((TARGET_H - dh) / 2);
+    ctx.drawImage(src, 0, 0, cw, ch, dx, dy, dw, dh);
+  }
+  bmp.close();
+
+  return await new Promise((resolve, reject) => {
+    out.toBlob(b => b ? resolve(b) : reject(new Error('Canvas toBlob failed')), 'image/jpeg', quality);
+  });
+}
+
+function toJpgName(name) {
+  const clean = name.replace(/[\\/:*?"<>|]/g, '_').trim();
+  const base = clean.replace(/\.[^.]+$/, '') || 'photo';
+  return base + '.jpg';
+}
+
+async function uploadBlob(filename, blob) {
+  const res = await fetch('/api/upload?name=' + encodeURIComponent(filename), {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/jpeg' },
+    body: blob
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return await res.json();
+}
+
+async function handleFiles(fileList) {
+  const files = Array.from(fileList).filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(f.name));
+  if (!files.length) return toast('未检测到图片文件');
+
+  const qual = parseInt(document.getElementById('qualSlider').value, 10) / 100;
+  const box = document.getElementById('progBox');
+  const bar = document.getElementById('progBar');
+  const txt = document.getElementById('progText');
+  const saved = document.getElementById('progSaved');
+  box.classList.add('show');
+
+  let ok = 0, origTotal = 0, compTotal = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    txt.textContent = `压缩并上传 (${i + 1}/${files.length}): ${f.name}`;
+    bar.style.width = ((i / files.length) * 100).toFixed(1) + '%';
+    try {
+      const jpg = await compressImageBlob(f, scaleMode, qual);
+      origTotal += f.size;
+      compTotal += jpg.size;
+      await uploadBlob(toJpgName(f.name), jpg);
+      ok++;
+      saved.textContent = `${fmtSize(origTotal)} → ${fmtSize(compTotal)}`;
+    } catch (e) {
+      console.error(f.name, e);
+    }
+  }
+  bar.style.width = '100%';
+  txt.textContent = `完成：成功上传 ${ok}/${files.length} 张`;
+  toast(`已压缩上传 ${ok} 张照片`);
+  await refreshList();
+}
+
+async function optimizeExistingBig() {
+  const big = currentFiles.filter(f => f.size > 120 * 1024);
+  if (!big.length) return toast('所有照片都已小于 120 KB，无需压缩！');
+  if (!confirm(`检测到 ${big.length} 张大于 120 KB 的图片，使用电脑浏览器将其全部压缩为 480×272 高清 Baseline JPG 并覆盖？`)) return;
+
+  const btn = document.getElementById('btnOptimizeAll');
+  btn.disabled = true;
+  const qual = parseInt(document.getElementById('qualSlider').value, 10) / 100;
+  const box = document.getElementById('progBox');
+  const bar = document.getElementById('progBar');
+  const txt = document.getElementById('progText');
+  const saved = document.getElementById('progSaved');
+  box.classList.add('show');
+
+  let ok = 0, origTotal = 0, compTotal = 0;
+  for (let i = 0; i < big.length; i++) {
+    const f = big[i];
+    txt.textContent = `优化现有大图 (${i + 1}/${big.length}): ${f.name}`;
+    bar.style.width = ((i / big.length) * 100).toFixed(1) + '%';
+    try {
+      const resp = await fetch('/api/file?name=' + encodeURIComponent(f.name));
+      if (!resp.ok) throw new Error('fetch failed');
+      const srcBlob = await resp.blob();
+      const jpg = await compressImageBlob(srcBlob, scaleMode, qual);
+      const newName = toJpgName(f.name);
+      await uploadBlob(newName, jpg);
+      if (newName !== f.name) {
+        await fetch('/api/file?name=' + encodeURIComponent(f.name), { method: 'DELETE' });
+      }
+      origTotal += f.size;
+      compTotal += jpg.size;
+      ok++;
+      saved.textContent = `${fmtSize(origTotal)} → ${fmtSize(compTotal)}`;
+    } catch (e) {
+      console.error('Optimize failed:', f.name, e);
+    }
+  }
+  bar.style.width = '100%';
+  txt.textContent = `批量优化完成：${ok}/${big.length} 张已转为 480×272 秒开格式`;
+  btn.disabled = false;
+  toast(`已优化 ${ok} 张大图！板子翻页现已极速秒开`);
+  await refreshList();
+}
+
+async function showOnScreen(name) {
+  try {
+    const r = await fetch('/api/show?name=' + encodeURIComponent(name), { method: 'POST' });
+    if (r.ok) toast('已在屏幕显示: ' + name);
+  } catch (e) { toast('请求失败'); }
+}
+
+async function delFile(name) {
+  if (!confirm('确认删除 ' + name + ' ?')) return;
+  const r = await fetch('/api/file?name=' + encodeURIComponent(name), { method: 'DELETE' });
+  if (r.ok) {
+    toast('已删除: ' + name);
+    await refreshList();
+  }
+}
+
+async function refreshList() {
+  try {
+    const res = await fetch('/api/photos');
+    const data = await res.json();
+    currentFiles = data.files || [];
+    document.getElementById('stCount').textContent = currentFiles.length;
+    document.getElementById('listTitleCount').textContent = currentFiles.length;
+    document.getElementById('stFree').textContent = fmtSize(data.free_bytes || 0);
+
+    const grid = document.getElementById('grid');
+    grid.innerHTML = '';
+    for (const f of currentFiles) {
+      const isBig = f.size > 120 * 1024;
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="thumb">
+          <img loading="lazy" src="/api/file?name=${encodeURIComponent(f.name)}&t=${f.mtime}" alt="">
+          ${isBig ? '<span class="badge-big">大图</span>' : '<span class="badge-ok">秒开</span>'}
+        </div>
+        <div class="meta">
+          <div class="fname" title="${f.name.replace(/"/g,'&quot;')}">${f.name}</div>
+          <div class="fsize"><span>${fmtSize(f.size)}</span></div>
+          <div class="actions">
+            <button class="btn" onclick='showOnScreen(${JSON.stringify(f.name)})'>📺 上屏</button>
+            <button class="btn danger" onclick='delFile(${JSON.stringify(f.name)})'>🗑 删除</button>
+          </div>
+        </div>
+      `;
+      grid.appendChild(card);
+    }
+  } catch (e) {
+    toast('连接板子失败，请确认板子处于 Web Upload 模式');
+  }
+}
+
+const dz = document.getElementById('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('over'); handleFiles(e.dataTransfer.files); });
+document.getElementById('fileInput').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
+
+refreshList();
+</script>
+</body>
+</html>

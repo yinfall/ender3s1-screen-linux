@@ -1,4 +1,7 @@
 photo-frame
 *.o
 third_party/libjpeg/
+third_party/lvgl/
+web_html.h
+
 
