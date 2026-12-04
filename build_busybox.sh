@@ -72,8 +72,8 @@ EOF
 cat << 'EOF' > etc/init.d/rcS
 #!/bin/sh
 mount -a 2>/dev/null
-# Auto-enable USB Virtual Serial (CDC ACM) on boot so PC recognizes the board immediately
-/usr/bin/usbmode serial >/dev/null 2>&1 || true
+# Auto-enable USB Serial + CDC NCM Net (2-in-1) on boot in background to keep 1.8s boot speed
+/usr/bin/usbmode net >/dev/null 2>&1 &
 EOF
 chmod +x etc/init.d/rcS
 
@@ -99,7 +99,7 @@ cat << 'EOF' > usr/bin/usbconsole
 #!/bin/sh
 # Silently wait for /dev/ttyGS0 (e.g. while USB is in udisk/net/host/off mode)
 while [ ! -c /dev/ttyGS0 ]; do
-    sleep 2
+    sleep 1
 done
 mkdir -p /var/run
 echo $$ > /var/run/usbconsole.pid

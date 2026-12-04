@@ -132,15 +132,15 @@ sudo apt-get install -y gcc-arm-linux-gnueabi build-essential git bison flex lib
 
 ## 🔌 USB OTG 使用说明 (`usbmode`)
 
-焊接引出主板 `J3` 焊盘（详见 [docs/01_hardware_pinout_and_schematics.md](docs/01_hardware_pinout_and_schematics.md#32-j3-未贴片测试焊盘全志原生-usb-20-otg-接口已实机焊线验证通过-)）后，开机默认启用 **USB 虚拟串口 (CDC ACM)**，插上电脑即可识别出免驱 COM 口。可在终端随时切换模式：
+焊接引出主板 `J3` 焊盘（详见 [docs/01_hardware_pinout_and_schematics.md](docs/01_hardware_pinout_and_schematics.md#32-j3-未贴片测试焊盘全志原生-usb-20-otg-接口已实机焊线验证通过-)）后，开机默认启用 **「USB 虚拟串口 + CDC NCM 网卡」二合一模式（`usbmode net`）**，插上电脑即可同时获得免驱 COM 口与高速 USB 网卡（自动 DHCP，板子 IP `192.168.7.2`）。可在终端随时切换模式：
 
 ```bash
 usbmode status    # 查看当前 USB 主从状态、UDC 连接状态及接入设备
-usbmode serial    # 切换为 USB 虚拟串口 (/dev/ttyGS0，开机默认，支持免密登录)
-usbmode udisk     # 切换为「免驱 U 盘 + 虚拟串口」二合一模式（将 SD 卡 BOOT 分区映射给电脑读写，串口保持在线）
-usbmode net       # 切换为「CDC NCM 网卡 + 虚拟串口」二合一模式（Win10/11 原生免驱 + 自动 DHCP，板子 IP: 192.168.7.2，串口保持在线）
-usbmode rndis     # 切换为传统 RNDIS USB 网卡（备用，IP: 192.168.7.2/24）
-usbmode host      # 切换为 Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
+usbmode net       # 「CDC NCM 网卡 + 虚拟串口」二合一模式（开机默认，Win10/11 免驱 + 自动 DHCP，IP: 192.168.7.2）
+usbmode udisk     # 「免驱 U 盘 + 虚拟串口」二合一模式（将 SD 卡 BOOT 分区映射给电脑读写，串口保持在线）
+usbmode serial    # 仅 USB 虚拟串口模式 (/dev/ttyGS0，支持免密登录)
+usbmode rndis     # 传统 RNDIS USB 网卡（备用，IP: 192.168.7.2/24）
+usbmode host      # Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
 usbmode off       # 停止模拟并自动重新挂载 /boot
 ```
 
