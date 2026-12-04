@@ -843,7 +843,7 @@ int main(int argc, char **argv) {
     lv_init();
     lv_display_t *disp = lv_display_create(SCREEN_W, SCREEN_H);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
-    static uint8_t lv_buf[SCREEN_W * 68 * 4]; /* Quarter-screen draw buffer (130 KB) */
+    static uint8_t lv_buf[SCREEN_W * 34 * 4]; /* 65 KB partial draw buffer */
     lv_display_set_buffers(disp, lv_buf, NULL, sizeof(lv_buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, lv_fb_flush_cb);
 

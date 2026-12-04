@@ -70,7 +70,12 @@ EOF
 cat << 'EOF' > etc/init.d/rcS
 #!/bin/sh
 mount -a 2>/dev/null
-# Mount Ext4 Partition 2 as /mnt/cache for libjpeg progressive JPEG backing store (prevents OOM on 4K photos)
+# Tune VM watermarks for 32MB DDR (prevents Linux 6.6 4MB watermark_boost premature OOM!)
+echo 0 > /proc/sys/vm/watermark_boost_factor 2>/dev/null || true
+echo 512 > /proc/sys/vm/min_free_kbytes 2>/dev/null || true
+echo 10 > /proc/sys/vm/dirty_ratio 2>/dev/null || true
+echo 5 > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
+# Mount Ext4 Partition 2 as /mnt/cache
 mkdir -p /mnt/cache
 if [ -b /dev/mmcblk0p2 ]; then
     mount -o noatime /dev/mmcblk0p2 /mnt/cache 2>/dev/null || true
@@ -80,9 +85,9 @@ fi
 /usr/bin/init-photos >/dev/null 2>&1 || true
 # Auto-enable USB Serial + CDC NCM Net (2-in-1) on boot in background to keep 1.8s boot speed
 /usr/bin/usbmode net >/dev/null 2>&1 &
-# Auto-start photo frame slideshow on boot
+# Auto-start photo frame slideshow on boot (with lightweight auto-respawn watchdog)
 if [ -x /usr/bin/photo-frame ]; then
-    /usr/bin/photo-frame /mnt/photos --interval 8 >/var/log/photo-frame.log 2>&1 &
+    (while true; do /usr/bin/photo-frame /mnt/photos --interval 8 >>/var/log/photo-frame.log 2>&1; sleep 1; done) &
 fi
 EOF
 chmod +x etc/init.d/rcS

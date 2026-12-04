@@ -11,6 +11,7 @@
 
 #include "image_loader.h"
 
+#include <malloc.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,9 +27,9 @@
 #include "stb_image.h"
 
 #define MAX_BASELINE_JPEG_DIM     1600
-#define MAX_PROGRESSIVE_JPEG_DIM  1000
-#define MAX_OTHER_IMAGE_DIM       1000
-#define MAX_OTHER_IMAGE_PIXELS    650000ULL
+#define MAX_PROGRESSIVE_JPEG_DIM  640
+#define MAX_OTHER_IMAGE_DIM       800
+#define MAX_OTHER_IMAGE_PIXELS    480000ULL
 
 typedef struct {
     struct jpeg_error_mgr pub;
@@ -136,7 +137,7 @@ static int decode_jpeg_fast(const char *path, uint32_t *dst_xrgb, uint32_t dst_w
     }
 
     jpeg_create_decompress(&cinfo);
-    cinfo.mem->max_memory_to_use = 2 * 1024 * 1024;
+    cinfo.mem->max_memory_to_use = 1024 * 1024;
     jpeg_stdio_src(&cinfo, fp);
 
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
@@ -202,6 +203,7 @@ static int decode_jpeg_fast(const char *path, uint32_t *dst_xrgb, uint32_t dst_w
 
     scale_rgb24_to_xrgb8888(rgb, out_w, out_h, dst_xrgb, dst_w, dst_h);
     free(rgb);
+    malloc_trim(0);
     return 0;
 }
 
@@ -226,5 +228,6 @@ int photo_decode_to_xrgb8888(const char *path, uint32_t *dst_xrgb, uint32_t dst_
 
     scale_rgb24_to_xrgb8888(rgb, (uint32_t)w, (uint32_t)h, dst_xrgb, dst_w, dst_h);
     stbi_image_free(rgb);
+    malloc_trim(0);
     return 0;
 }

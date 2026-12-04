@@ -315,9 +315,9 @@ async function handleFiles(fileList) {
 }
 
 async function optimizeExistingBig() {
-  const big = currentFiles.filter(f => f.size > 120 * 1024);
-  if (!big.length) return toast('所有照片都已小于 120 KB，无需压缩！');
-  if (!confirm(`检测到 ${big.length} 张大于 120 KB 的图片，使用电脑浏览器将其全部压缩为 480×272 高清 Baseline JPG 并覆盖？`)) return;
+  const big = currentFiles.filter(f => f.size > 80 * 1024);
+  if (!big.length) return toast('所有照片都已小于 80 KB，无需压缩！');
+  if (!confirm(`检测到 ${big.length} 张大于 80 KB 的图片，使用电脑浏览器将其全部压缩为 480×272 高清 Baseline JPG 并覆盖？`)) return;
 
   const btn = document.getElementById('btnOptimizeAll');
   btn.disabled = true;
@@ -386,7 +386,7 @@ async function refreshList() {
     const grid = document.getElementById('grid');
     grid.innerHTML = '';
     for (const f of currentFiles) {
-      const isBig = f.size > 120 * 1024;
+      const isBig = f.size > 80 * 1024;
       const card = document.createElement('div');
       card.className = 'card';
       card.innerHTML = `
