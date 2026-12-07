@@ -1,20 +1,15 @@
 /*
- * Ender-3 S1 Screen (Allwinner F1C100s) - LVGL Camera-Style Photo Frame
+ * Ender-3 S1 Screen (Allwinner F1C100s) - Dual-Mode Photo Frame + Klipper Rotary Screen
  *
- * UI & Hardware Architecture:
- *   - LVGL v9.2 rendering directly to /dev/fb0 (480x272, 32bpp XRGB8888)
- *   - Fast photo decoder: skips oversized high-res images (< 1ms) so UI never stutters
- *   - Camera-like Right-Side Semicircular Rotary Wheel Menu:
- *       * Circle center outside right edge at (480 + 272/2, 272/2) = (616, 136),
- *         aligned with the physical Ender-3 S1 rotary knob!
- *       * Active item always rests in the vertical center next to a right-edge pointer arrow.
- *       * Turning the knob smoothly rotates the entire semicircular dial & ticks via lv_anim_t.
- *       * Long-press (>= 800ms) opens/closes the menu; Rotate selects; Single click confirms.
- *   - Menu Items:
- *       1) Pause / Resume auto-slideshow
- *       2) USB Copy (exposes 1.7GB FAT32 PHOTOS partition via usbmode udisk)
- *       3) Web Upload (starts http://192.168.7.2:8080 PC-compressing photo manager)
- *       4) Exit Menu
+ * Modes (persisted across reboots in /mnt/cache/mode.cfg):
+ *   1) Photo Frame Mode: fast 480x272 LVGL slideshow (skips oversized images < 1ms)
+ *   2) Klipper Screen Mode: native Moonraker client + full single-knob LVGL dashboard
+ *
+ * Camera-Style Right Semicircular Wheel Menu (long-press >= 800ms from either mode):
+ *   - Circle center outside right edge at (480 + 272/2, 272/2) = (616, 136)
+ *   - Smoothly rotates entire dial + ticks; active item sits at middle pointer arrow
+ *   - Lets you switch between Photo Frame <-> Klipper (remembered on reboot!),
+ *     Pause/Resume, USB Copy, Web Upload, E-STOP, and Firmware Restart.
  */
 
 #include <dirent.h>
@@ -38,6 +33,8 @@
 #include "lvgl.h"
 #include "image_loader.h"
 #include "web_server.h"
+#include "klipper_client.h"
+#include "klipper_ui.h"
 
 #define SCREEN_W        480
 #define SCREEN_H        272
@@ -47,24 +44,23 @@
 #define WHEEL_R_INNER   162
 #define WHEEL_R_TICK    292
 #define WHEEL_R_ITEM    222
-#define WHEEL_STEP_DEG  27.0f
+#define WHEEL_STEP_DEG  25.0f
 #define WHEEL_TICK_CNT  24
 
-#define MENU_ITEM_COUNT 4
+#define MENU_ITEM_COUNT 5
 #define MAX_INPUT_FDS   4
 #define WEB_PORT        8080
 #define LONG_PRESS_MS   800
-
-enum {
-    MENU_PAUSE = 0,
-    MENU_USB_COPY = 1,
-    MENU_WEB_UPLOAD = 2,
-    MENU_BACK = 3,
-};
+#define MODE_CFG_PATH   "/mnt/cache/mode.cfg"
 
 typedef enum {
-    APP_SLIDESHOW = 0,
-    APP_MENU,
+    MODE_PHOTO = 0,
+    MODE_KLIPPER = 1,
+} AppMode;
+
+typedef enum {
+    APP_MAIN = 0,       /* Running active mode (Photo slideshow or Klipper UI) */
+    APP_MENU,           /* Camera semicircular wheel menu open */
     APP_USB_COPY,
     APP_WEB_UPLOAD,
 } AppState;
@@ -110,12 +106,12 @@ static lv_image_dsc_t g_photo_dsc = {
     .data = (const uint8_t *)g_photo_pixels,
 };
 
-/* LVGL UI objects */
+/* Photo Frame UI objects */
 static lv_obj_t *g_img_photo = NULL;
 static lv_obj_t *g_empty_card = NULL;
 static lv_obj_t *g_pause_badge = NULL;
 
-/* Radial Wheel Menu objects */
+/* Radial Wheel Menu objects (always on top of both modes) */
 static lv_obj_t *g_wheel_layer = NULL;
 static lv_obj_t *g_wheel_outer = NULL;
 static lv_obj_t *g_wheel_inner = NULL;
@@ -131,13 +127,14 @@ static lv_obj_t *g_modal_main = NULL;
 static lv_obj_t *g_modal_sub = NULL;
 static lv_obj_t *g_modal_hint = NULL;
 
-/* Wheel animation state (stored as fixed-point * 100 for smooth lv_anim_t) */
-static int32_t g_wheel_pos_fp = 0;   /* current animated position * 100 */
-static int g_menu_sel = 0;           /* target selected index 0..MENU_ITEM_COUNT-1 */
-static int32_t g_wheel_slide_x = 200;/* 0 = fully visible, 200 = hidden off right edge */
+/* Wheel animation state */
+static int32_t g_wheel_pos_fp = 0;
+static int g_menu_sel = 0;
+static int32_t g_wheel_slide_x = 200;
 
 /* App state */
-static AppState g_state = APP_SLIDESHOW;
+static AppMode g_mode = MODE_PHOTO;
+static AppState g_state = APP_MAIN;
 static char g_photos_dir[256] = "/mnt/photos";
 static char **g_files = NULL;
 static size_t g_file_count = 0;
@@ -157,15 +154,41 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
+/* ---------------- Persistent Mode Memory (/mnt/cache/mode.cfg) ---------------- */
+
+static AppMode load_saved_mode(void) {
+    FILE *fp = fopen(MODE_CFG_PATH, "r");
+    if (!fp) return MODE_KLIPPER; /* default to Klipper on first run */
+    char buf[32] = "";
+    if (fgets(buf, sizeof(buf), fp)) {
+        fclose(fp);
+        if (strncasecmp(buf, "photo", 5) == 0) return MODE_PHOTO;
+        if (strncasecmp(buf, "klipper", 7) == 0) return MODE_KLIPPER;
+    } else {
+        fclose(fp);
+    }
+    return MODE_KLIPPER;
+}
+
+static void save_mode(AppMode m) {
+    char tmp[64];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", MODE_CFG_PATH);
+    FILE *fp = fopen(tmp, "w");
+    if (!fp) return;
+    fprintf(fp, "%s\n", (m == MODE_KLIPPER) ? "klipper" : "photo");
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
+    rename(tmp, MODE_CFG_PATH);
+    fprintf(stderr, "Saved startup mode -> %s\n", (m == MODE_KLIPPER) ? "klipper" : "photo");
+}
+
 /* ---------------- Framebuffer + LVGL Display Driver ---------------- */
 
 static int fb_init(FbDev *fb, const char *dev) {
     memset(fb, 0, sizeof(*fb));
     fb->fd = open(dev, O_RDWR);
-    if (fb->fd < 0) {
-        perror("open /dev/fb0");
-        return -1;
-    }
+    if (fb->fd < 0) { perror("open /dev/fb0"); return -1; }
     if (ioctl(fb->fd, FBIOGET_FSCREENINFO, &fb->finfo) < 0 ||
         ioctl(fb->fd, FBIOGET_VSCREENINFO, &fb->vinfo) < 0) {
         perror("ioctl /dev/fb0");
@@ -174,10 +197,7 @@ static int fb_init(FbDev *fb, const char *dev) {
     }
     fb->frame_size = (size_t)fb->finfo.line_length * (size_t)fb->vinfo.yres;
     fb->backbuf = calloc(1, fb->frame_size);
-    if (!fb->backbuf) {
-        close(fb->fd);
-        return -1;
-    }
+    if (!fb->backbuf) { close(fb->fd); return -1; }
     fprintf(stderr, "FB: %ux%u %ubpp stride=%u\n",
             fb->vinfo.xres, fb->vinfo.yres, fb->vinfo.bits_per_pixel, fb->finfo.line_length);
     return 0;
@@ -284,9 +304,7 @@ static int input_poll_event(InputHub *in, int timeout_ms) {
                     in->btn_down_ms = now_ms();
                 } else if (ev.value == 0 && in->btn_down) {
                     in->btn_down = 0;
-                    if (!in->btn_long_fired) {
-                        result = EV_CLICK;
-                    }
+                    if (!in->btn_long_fired) result = EV_CLICK;
                 }
             }
         }
@@ -340,7 +358,7 @@ static void rescan_photos(void) {
 
 static void show_empty_hint(int show) {
     if (!g_empty_card) return;
-    if (show) lv_obj_remove_flag(g_empty_card, LV_OBJ_FLAG_HIDDEN);
+    if (show && g_mode == MODE_PHOTO) lv_obj_remove_flag(g_empty_card, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(g_empty_card, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -363,7 +381,6 @@ static int display_photo_at(size_t start_idx, int dir) {
         if (dir < 0) idx = (idx == 0) ? (g_file_count - 1) : (idx - 1);
         else idx = (idx + 1) % g_file_count;
     }
-    /* All images skipped (e.g., all > 1600px hi-res) */
     memset(g_photo_pixels, 0, sizeof(g_photo_pixels));
     lv_obj_invalidate(g_img_photo);
     show_empty_hint(1);
@@ -379,28 +396,32 @@ static int display_photo_path(const char *path) {
     return -1;
 }
 
-/* ---------------- Camera-Style Right Semicircular Radial Wheel ---------------- */
+/* ---------------- Camera-Style Right Semicircular Wheel Menu ---------------- */
 
 static void update_menu_texts(void) {
-    lv_label_set_text(g_wheel_labels[MENU_PAUSE],
-                      g_paused ? (LV_SYMBOL_PLAY "  Resume") : (LV_SYMBOL_PAUSE "  Pause"));
-    lv_label_set_text(g_wheel_labels[MENU_USB_COPY],   LV_SYMBOL_DRIVE "  USB Copy");
-    lv_label_set_text(g_wheel_labels[MENU_WEB_UPLOAD], LV_SYMBOL_UPLOAD "  Web Upload");
-    lv_label_set_text(g_wheel_labels[MENU_BACK],       LV_SYMBOL_CLOSE "  Exit");
+    if (g_mode == MODE_PHOTO) {
+        lv_label_set_text(g_wheel_labels[0], LV_SYMBOL_CHARGE "  Klipper");
+        lv_label_set_text(g_wheel_labels[1], g_paused ? (LV_SYMBOL_PLAY "  Resume") : (LV_SYMBOL_PAUSE "  Pause"));
+        lv_label_set_text(g_wheel_labels[2], LV_SYMBOL_DRIVE  "  USB Copy");
+        lv_label_set_text(g_wheel_labels[3], LV_SYMBOL_UPLOAD "  Web Upload");
+        lv_label_set_text(g_wheel_labels[4], LV_SYMBOL_CLOSE  "  Exit");
+    } else {
+        lv_label_set_text(g_wheel_labels[0], LV_SYMBOL_IMAGE   "  Photos");
+        lv_label_set_text(g_wheel_labels[1], LV_SYMBOL_WARNING "  E-STOP");
+        lv_label_set_text(g_wheel_labels[2], LV_SYMBOL_REFRESH "  Restart");
+        lv_label_set_text(g_wheel_labels[3], LV_SYMBOL_UPLOAD  "  Web Upload");
+        lv_label_set_text(g_wheel_labels[4], LV_SYMBOL_CLOSE   "  Exit");
+    }
 }
 
 static void wheel_layout_apply(void) {
     float pos = (float)g_wheel_pos_fp / 100.0f;
     int32_t sx = g_wheel_slide_x;
 
-    /* Position outer & inner concentric dial discs centered at (WHEEL_CX + sx, WHEEL_CY) */
     lv_obj_set_pos(g_wheel_outer, WHEEL_CX + sx - WHEEL_R_OUTER, WHEEL_CY - WHEEL_R_OUTER);
     lv_obj_set_pos(g_wheel_inner, WHEEL_CX + sx - WHEEL_R_INNER, WHEEL_CY - WHEEL_R_INNER);
-
-    /* Right-edge pointer arrow fixed at vertical center (slides with menu) */
     lv_obj_set_pos(g_wheel_arrow, SCREEN_W - 22 + sx, WHEEL_CY - 12);
 
-    /* Rotate perimeter camera dial tick marks synchronously with the wheel! */
     float base_tick_deg = -pos * WHEEL_STEP_DEG;
     for (int t = 0; t < WHEEL_TICK_CNT; t++) {
         float deg = base_tick_deg + (float)t * (360.0f / (float)WHEEL_TICK_CNT);
@@ -415,9 +436,7 @@ static void wheel_layout_apply(void) {
         }
     }
 
-    /* Position each menu item along the circular arc; active item rests cleanly at theta=180 deg (y=136) */
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
-        /* Shortest circular signed distance in [-N/2, +N/2] */
         float delta = fmodf((float)i - pos, (float)MENU_ITEM_COUNT);
         if (delta > (float)MENU_ITEM_COUNT * 0.5f) delta -= (float)MENU_ITEM_COUNT;
         if (delta < -(float)MENU_ITEM_COUNT * 0.5f) delta += (float)MENU_ITEM_COUNT;
@@ -434,54 +453,41 @@ static void wheel_layout_apply(void) {
         lv_obj_set_size(g_wheel_items[i], item_w, item_h);
         lv_obj_set_pos(g_wheel_items[i], cx_item - item_w / 2, cy_item - item_h / 2);
 
-        /* Smooth visual hierarchy: active item highlighted in warm camera amber-gold */
         lv_opa_t opa = (ad < 0.35f) ? LV_OPA_COVER :
                        (ad < 1.15f) ? 175 :
-                       (ad < 1.65f) ? 95 : 35;
+                       (ad < 1.65f) ? 95 : 25;
         lv_obj_set_style_opa(g_wheel_items[i], opa, 0);
 
+        int is_estop = (g_mode == MODE_KLIPPER && i == 1);
         if (ad < 0.45f) {
-            lv_obj_set_style_bg_color(g_wheel_items[i], lv_color_hex(0xF59E0B), 0);
+            lv_obj_set_style_bg_color(g_wheel_items[i], lv_color_hex(is_estop ? 0xDC2626 : 0xF59E0B), 0);
             lv_obj_set_style_bg_opa(g_wheel_items[i], LV_OPA_90, 0);
-            lv_obj_set_style_border_color(g_wheel_items[i], lv_color_hex(0xFDE68A), 0);
+            lv_obj_set_style_border_color(g_wheel_items[i], lv_color_hex(is_estop ? 0xFCA5A5 : 0xFDE68A), 0);
             lv_obj_set_style_border_width(g_wheel_items[i], 2, 0);
-            lv_obj_set_style_text_color(g_wheel_labels[i], lv_color_hex(0x0F1117), 0);
+            lv_obj_set_style_text_color(g_wheel_labels[i], lv_color_hex(is_estop ? 0xFFFFFF : 0x0F1117), 0);
             lv_obj_set_style_text_font(g_wheel_labels[i], &lv_font_montserrat_16, 0);
         } else {
             lv_obj_set_style_bg_color(g_wheel_items[i], lv_color_hex(0x1E2638), 0);
             lv_obj_set_style_bg_opa(g_wheel_items[i], LV_OPA_80, 0);
             lv_obj_set_style_border_color(g_wheel_items[i], lv_color_hex(0x3B4863), 0);
             lv_obj_set_style_border_width(g_wheel_items[i], 1, 0);
-            lv_obj_set_style_text_color(g_wheel_labels[i], lv_color_hex(0xCBD5E1), 0);
+            lv_obj_set_style_text_color(g_wheel_labels[i], lv_color_hex(is_estop ? 0xFCA5A5 : 0xCBD5E1), 0);
             lv_obj_set_style_text_font(g_wheel_labels[i], &lv_font_montserrat_14, 0);
         }
     }
 }
 
-static void anim_wheel_pos_cb(void *var, int32_t val) {
-    (void)var;
-    g_wheel_pos_fp = val;
-    wheel_layout_apply();
-}
-
-static void anim_wheel_slide_cb(void *var, int32_t val) {
-    (void)var;
-    g_wheel_slide_x = val;
-    wheel_layout_apply();
-}
-
+static void anim_wheel_pos_cb(void *var, int32_t val) { (void)var; g_wheel_pos_fp = val; wheel_layout_apply(); }
+static void anim_wheel_slide_cb(void *var, int32_t val) { (void)var; g_wheel_slide_x = val; wheel_layout_apply(); }
 static void anim_wheel_hide_ready_cb(lv_anim_t *a) {
     (void)a;
-    if (g_wheel_slide_x >= 180) {
-        lv_obj_add_flag(g_wheel_layer, LV_OBJ_FLAG_HIDDEN);
-    }
+    if (g_wheel_slide_x >= 180) lv_obj_add_flag(g_wheel_layer, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void wheel_animate_to_step(int dir) {
     int32_t start = g_wheel_pos_fp;
     int32_t target_step = (int32_t)lroundf((float)start / 100.0f) + dir;
     int32_t end = target_step * 100;
-
     g_menu_sel = ((target_step % MENU_ITEM_COUNT) + MENU_ITEM_COUNT) % MENU_ITEM_COUNT;
 
     lv_anim_t a;
@@ -495,8 +501,9 @@ static void wheel_animate_to_step(int dir) {
 }
 
 static void wheel_open(void) {
+    g_menu_sel = 0; /* Always default to top mode-switch item for quick toggling! */
+    g_wheel_pos_fp = 0;
     update_menu_texts();
-    g_wheel_pos_fp = g_menu_sel * 100;
     lv_obj_remove_flag(g_wheel_layer, LV_OBJ_FLAG_HIDDEN);
 
     lv_anim_t a;
@@ -522,7 +529,7 @@ static void wheel_close(void) {
 }
 
 static void update_pause_badge(void) {
-    if (g_paused && g_state == APP_SLIDESHOW) {
+    if (g_mode == MODE_PHOTO && g_paused && g_state == APP_MAIN) {
         lv_obj_remove_flag(g_pause_badge, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(g_pause_badge, LV_OBJ_FLAG_HIDDEN);
@@ -550,12 +557,11 @@ static void ui_build(void) {
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* 1. Fullscreen photo background */
+    /* 1. Photo Frame Layer */
     g_img_photo = lv_image_create(scr);
     lv_image_set_src(g_img_photo, &g_photo_dsc);
     lv_obj_set_pos(g_img_photo, 0, 0);
 
-    /* 2. Empty / hi-res-skipped hint card */
     g_empty_card = lv_obj_create(scr);
     lv_obj_set_size(g_empty_card, 360, 140);
     lv_obj_center(g_empty_card);
@@ -580,7 +586,6 @@ static void ui_build(void) {
     lv_obj_set_style_text_color(el2, lv_color_hex(0x94A3B8), 0);
     lv_obj_add_flag(g_empty_card, LV_OBJ_FLAG_HIDDEN);
 
-    /* 3. Subtle Pause corner pill */
     g_pause_badge = lv_obj_create(scr);
     lv_obj_set_size(g_pause_badge, 36, 36);
     lv_obj_set_pos(g_pause_badge, 14, 14);
@@ -596,7 +601,10 @@ static void ui_build(void) {
     lv_obj_center(pl);
     lv_obj_add_flag(g_pause_badge, LV_OBJ_FLAG_HIDDEN);
 
-    /* 4. Camera-Style Right Semicircular Wheel Menu Layer */
+    /* 2. Klipper Screen UI Layer */
+    klipper_ui_init(scr);
+
+    /* 3. Camera-Style Right Semicircular Wheel Menu (on top of both modes!) */
     g_wheel_layer = lv_obj_create(scr);
     lv_obj_set_size(g_wheel_layer, SCREEN_W, SCREEN_H);
     lv_obj_set_pos(g_wheel_layer, 0, 0);
@@ -605,18 +613,16 @@ static void ui_build(void) {
     lv_obj_set_style_pad_all(g_wheel_layer, 0, 0);
     lv_obj_remove_flag(g_wheel_layer, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Outer semicircular glass dial */
     g_wheel_outer = lv_obj_create(g_wheel_layer);
     lv_obj_set_size(g_wheel_outer, WHEEL_R_OUTER * 2, WHEEL_R_OUTER * 2);
     lv_obj_set_style_radius(g_wheel_outer, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(g_wheel_outer, lv_color_hex(0x0B0F19), 0);
-    lv_obj_set_style_bg_opa(g_wheel_outer, 225, 0);
+    lv_obj_set_style_bg_opa(g_wheel_outer, 230, 0);
     lv_obj_set_style_border_color(g_wheel_outer, lv_color_hex(0xF59E0B), 0);
     lv_obj_set_style_border_opa(g_wheel_outer, LV_OPA_70, 0);
     lv_obj_set_style_border_width(g_wheel_outer, 2, 0);
     lv_obj_remove_flag(g_wheel_outer, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Inner metallic bezel ring near right edge */
     g_wheel_inner = lv_obj_create(g_wheel_layer);
     lv_obj_set_size(g_wheel_inner, WHEEL_R_INNER * 2, WHEEL_R_INNER * 2);
     lv_obj_set_style_radius(g_wheel_inner, LV_RADIUS_CIRCLE, 0);
@@ -626,7 +632,6 @@ static void ui_build(void) {
     lv_obj_set_style_border_width(g_wheel_inner, 1, 0);
     lv_obj_remove_flag(g_wheel_inner, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Rotating dial ticks along outer arc */
     for (int t = 0; t < WHEEL_TICK_CNT; t++) {
         g_wheel_ticks[t] = lv_obj_create(g_wheel_layer);
         lv_obj_set_size(g_wheel_ticks[t], 4, 4);
@@ -637,7 +642,6 @@ static void ui_build(void) {
         lv_obj_set_style_pad_all(g_wheel_ticks[t], 0, 0);
     }
 
-    /* Menu item capsules */
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
         g_wheel_items[i] = lv_obj_create(g_wheel_layer);
         lv_obj_set_style_radius(g_wheel_items[i], 19, 0);
@@ -648,7 +652,6 @@ static void ui_build(void) {
         lv_obj_center(g_wheel_labels[i]);
     }
 
-    /* Right-edge pointer arrow indicating active middle item */
     g_wheel_arrow = lv_label_create(g_wheel_layer);
     lv_label_set_text(g_wheel_arrow, LV_SYMBOL_LEFT);
     lv_obj_set_style_text_font(g_wheel_arrow, &lv_font_montserrat_20, 0);
@@ -658,7 +661,7 @@ static void ui_build(void) {
     wheel_layout_apply();
     lv_obj_add_flag(g_wheel_layer, LV_OBJ_FLAG_HIDDEN);
 
-    /* 5. Modal Overlay Layer (USB Copy / Web Upload) */
+    /* 4. Modal Overlay Layer (USB Copy / Web Upload) */
     g_modal_layer = lv_obj_create(scr);
     lv_obj_set_size(g_modal_layer, SCREEN_W, SCREEN_H);
     lv_obj_set_pos(g_modal_layer, 0, 0);
@@ -701,7 +704,29 @@ static void ui_build(void) {
     lv_obj_add_flag(g_modal_layer, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* ---------------- Mode Transitions ---------------- */
+/* ---------------- Mode & Overlay Transitions ---------------- */
+
+static void switch_app_mode(AppMode new_mode, int persist) {
+    g_mode = new_mode;
+    g_state = APP_MAIN;
+    if (persist) save_mode(new_mode);
+
+    if (new_mode == MODE_KLIPPER) {
+        show_empty_hint(0);
+        update_pause_badge();
+        klipper_client_start();
+        klipper_ui_show();
+        fprintf(stderr, "Mode -> KLIPPER SCREEN\n");
+    } else {
+        klipper_ui_hide();
+        klipper_client_stop();
+        rescan_photos();
+        display_photo_at(g_photo_idx, 1);
+        update_pause_badge();
+        g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+        fprintf(stderr, "Mode -> PHOTO FRAME\n");
+    }
+}
 
 static void enter_usb_copy_mode(void) {
     g_state = APP_USB_COPY;
@@ -728,11 +753,13 @@ static void exit_usb_copy_mode(void) {
     (void)r;
     sleep(1);
     modal_hide();
-    g_state = APP_SLIDESHOW;
-    rescan_photos();
-    display_photo_at(0, 1);
-    update_pause_badge();
-    g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+    g_state = APP_MAIN;
+    if (g_mode == MODE_PHOTO) {
+        rescan_photos();
+        display_photo_at(0, 1);
+        update_pause_badge();
+        g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+    }
 }
 
 static void update_web_modal_status(void) {
@@ -746,11 +773,12 @@ static void enter_web_upload_mode(void) {
     g_state = APP_WEB_UPLOAD;
     wheel_close();
     update_pause_badge();
+    rescan_photos();
     web_server_start(g_photos_dir, WEB_PORT);
     modal_show(LV_SYMBOL_UPLOAD "  WEB PHOTO MANAGER",
                "http://192.168.7.2:8080",
                "Open in PC browser to manage & upload",
-               "Click knob to close & resume slideshow",
+               "Click knob to close & return",
                0xF59E0B);
     update_web_modal_status();
 }
@@ -758,39 +786,66 @@ static void enter_web_upload_mode(void) {
 static void exit_web_upload_mode(void) {
     web_server_stop();
     modal_hide();
-    g_state = APP_SLIDESHOW;
-    rescan_photos();
-    display_photo_at(g_photo_idx, 1);
-    update_pause_badge();
-    g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+    g_state = APP_MAIN;
+    if (g_mode == MODE_PHOTO) {
+        rescan_photos();
+        display_photo_at(g_photo_idx, 1);
+        update_pause_badge();
+        g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+    }
 }
 
 static void execute_menu_selection(void) {
-    switch (g_menu_sel) {
-        case MENU_PAUSE:
-            g_paused = !g_paused;
-            g_state = APP_SLIDESHOW;
-            wheel_close();
-            update_pause_badge();
-            if (!g_paused) {
-                g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
-            }
-            fprintf(stderr, "Menu -> %s\n", g_paused ? "PAUSED" : "RESUMED");
-            break;
-        case MENU_USB_COPY:
-            fprintf(stderr, "Menu -> USB Copy\n");
-            enter_usb_copy_mode();
-            break;
-        case MENU_WEB_UPLOAD:
-            fprintf(stderr, "Menu -> Web Upload\n");
-            enter_web_upload_mode();
-            break;
-        case MENU_BACK:
-        default:
-            g_state = APP_SLIDESHOW;
-            wheel_close();
-            update_pause_badge();
-            break;
+    if (g_mode == MODE_PHOTO) {
+        switch (g_menu_sel) {
+            case 0: /* Switch to Klipper */
+                wheel_close();
+                switch_app_mode(MODE_KLIPPER, 1);
+                break;
+            case 1: /* Pause / Resume */
+                g_paused = !g_paused;
+                g_state = APP_MAIN;
+                wheel_close();
+                update_pause_badge();
+                if (!g_paused) g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+                break;
+            case 2: /* USB Copy */
+                enter_usb_copy_mode();
+                break;
+            case 3: /* Web Upload */
+                enter_web_upload_mode();
+                break;
+            default:
+                g_state = APP_MAIN;
+                wheel_close();
+                update_pause_badge();
+                break;
+        }
+    } else {
+        /* Klipper mode wheel menu */
+        switch (g_menu_sel) {
+            case 0: /* Switch to Photo Frame */
+                wheel_close();
+                switch_app_mode(MODE_PHOTO, 1);
+                break;
+            case 1: /* E-STOP */
+                klipper_emergency_stop();
+                g_state = APP_MAIN;
+                wheel_close();
+                break;
+            case 2: /* Firmware Restart */
+                klipper_firmware_restart();
+                g_state = APP_MAIN;
+                wheel_close();
+                break;
+            case 3: /* Web Upload */
+                enter_web_upload_mode();
+                break;
+            default:
+                g_state = APP_MAIN;
+                wheel_close();
+                break;
+        }
     }
 }
 
@@ -799,12 +854,13 @@ static void execute_menu_selection(void) {
 static void usage(const char *prog) {
     fprintf(stderr,
             "Usage:\n"
-            "  %s [folder] [--interval SEC] [--invert]\n"
+            "  %s [folder] [--interval SEC] [--invert] [--mode photo|klipper]\n"
             "  %s <single_image>\n", prog, prog);
 }
 
 int main(int argc, char **argv) {
     int invert = 0;
+    int forced_mode = -1;
     const char *target = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -813,6 +869,10 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) {
             g_interval_sec = atoi(argv[++i]);
             if (g_interval_sec < 1) g_interval_sec = 1;
+        } else if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (strcasecmp(m, "klipper") == 0) forced_mode = MODE_KLIPPER;
+            else if (strcasecmp(m, "photo") == 0) forced_mode = MODE_PHOTO;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
             return 0;
@@ -824,7 +884,6 @@ int main(int argc, char **argv) {
     if (target) {
         struct stat st;
         if (stat(target, &st) == 0 && S_ISREG(st.st_mode)) {
-            /* Single-image quick display mode */
             if (fb_init(&g_fb, "/dev/fb0") < 0) return 1;
             int r = photo_decode_to_xrgb8888(target, g_fb.backbuf, SCREEN_W, SCREEN_H);
             if (r == 0) fb_present_all(&g_fb);
@@ -852,11 +911,12 @@ int main(int argc, char **argv) {
     InputHub input;
     input_open(&input, invert);
 
-    rescan_photos();
-    display_photo_at(0, 1);
-    g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+    AppMode start_mode = (forced_mode >= 0) ? (AppMode)forced_mode : load_saved_mode();
+    switch_app_mode(start_mode, 0);
 
     uint64_t last_tick = now_ms();
+    uint64_t last_klipper_ui = 0;
+
     while (g_running) {
         int ev = input_poll_event(&input, 16);
 
@@ -867,30 +927,45 @@ int main(int argc, char **argv) {
             last_tick = t;
         }
 
-        if (g_state == APP_SLIDESHOW) {
-            if (ev == EV_ROT_CW && g_file_count > 0) {
-                display_photo_at((g_photo_idx + 1) % g_file_count, 1);
-                g_next_slide_ms = t + (uint64_t)g_interval_sec * 1000ULL;
-            } else if (ev == EV_ROT_CCW && g_file_count > 0) {
-                size_t prev = (g_photo_idx == 0) ? (g_file_count - 1) : (g_photo_idx - 1);
-                display_photo_at(prev, -1);
-                g_next_slide_ms = t + (uint64_t)g_interval_sec * 1000ULL;
-            } else if (ev == EV_CLICK) {
-                g_paused = !g_paused;
-                update_pause_badge();
-                if (!g_paused) g_next_slide_ms = t + (uint64_t)g_interval_sec * 1000ULL;
-            } else if (ev == EV_LONG_PRESS) {
-                g_state = APP_MENU;
-                update_pause_badge();
-                wheel_open();
-            } else if (!g_paused && g_file_count > 0 && t >= g_next_slide_ms) {
-                if (g_photo_idx + 1 >= g_file_count) {
-                    rescan_photos();
-                    display_photo_at(0, 1);
-                } else {
-                    display_photo_at(g_photo_idx + 1, 1);
+        if (g_state == APP_MAIN) {
+            if (g_mode == MODE_PHOTO) {
+                if (ev == EV_ROT_CW && g_file_count > 0) {
+                    display_photo_at((g_photo_idx + 1) % g_file_count, 1);
+                    g_next_slide_ms = t + (uint64_t)g_interval_sec * 1000ULL;
+                } else if (ev == EV_ROT_CCW && g_file_count > 0) {
+                    size_t prev = (g_photo_idx == 0) ? (g_file_count - 1) : (g_photo_idx - 1);
+                    display_photo_at(prev, -1);
+                    g_next_slide_ms = t + (uint64_t)g_interval_sec * 1000ULL;
+                } else if (ev == EV_CLICK) {
+                    g_paused = !g_paused;
+                    update_pause_badge();
+                    if (!g_paused) g_next_slide_ms = t + (uint64_t)g_interval_sec * 1000ULL;
+                } else if (ev == EV_LONG_PRESS) {
+                    g_state = APP_MENU;
+                    update_pause_badge();
+                    wheel_open();
+                } else if (!g_paused && g_file_count > 0 && t >= g_next_slide_ms) {
+                    if (g_photo_idx + 1 >= g_file_count) {
+                        rescan_photos();
+                        display_photo_at(0, 1);
+                    } else {
+                        display_photo_at(g_photo_idx + 1, 1);
+                    }
+                    g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
                 }
-                g_next_slide_ms = now_ms() + (uint64_t)g_interval_sec * 1000ULL;
+            } else {
+                /* MODE_KLIPPER */
+                int kr = klipper_ui_handle_event(ev);
+                if (kr == KUI_RET_OPEN_WHEEL) {
+                    g_state = APP_MENU;
+                    wheel_open();
+                } else if (kr == KUI_RET_SWITCH_PHOTO) {
+                    switch_app_mode(MODE_PHOTO, 1);
+                }
+                if (g_mode == MODE_KLIPPER && (t - last_klipper_ui >= 500)) {
+                    klipper_ui_refresh();
+                    last_klipper_ui = t;
+                }
             }
         } else if (g_state == APP_MENU) {
             if (ev == EV_ROT_CW) {
@@ -900,7 +975,7 @@ int main(int argc, char **argv) {
             } else if (ev == EV_CLICK) {
                 execute_menu_selection();
             } else if (ev == EV_LONG_PRESS) {
-                g_state = APP_SLIDESHOW;
+                g_state = APP_MAIN;
                 wheel_close();
                 update_pause_badge();
             }
@@ -926,6 +1001,7 @@ int main(int argc, char **argv) {
         lv_timer_handler();
     }
 
+    klipper_client_stop();
     web_server_stop();
     input_close(&input);
     free_photos();

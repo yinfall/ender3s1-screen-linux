@@ -7,7 +7,7 @@ LDFLAGS       := -static -lm -lpthread
 TARGET        := photo-frame
 LIBJPEG       := third_party/libjpeg/libjpeg.a
 LIBLVGL       := third_party/lvgl/liblvgl.a
-SRCS          := main.c image_loader.c web_server.c
+SRCS          := main.c image_loader.c web_server.c klipper_client.c klipper_ui.c
 
 .PHONY: all clean
 
@@ -26,7 +26,7 @@ web_html.h: web/index.html
 	out+=["0};", f"static const size_t web_index_html_len = {len(d)};"]; \
 	pathlib.Path("web_html.h").write_text("\n".join(out)+"\n")'
 
-$(TARGET): $(SRCS) web_html.h $(LIBJPEG) $(LIBLVGL) lv_conf.h image_loader.h web_server.h
+$(TARGET): $(SRCS) web_html.h $(LIBJPEG) $(LIBLVGL) lv_conf.h image_loader.h web_server.h klipper_client.h klipper_ui.h
 	$(CC) $(CFLAGS) -Wno-unused-function -o $@ $(SRCS) $(LIBLVGL) $(LIBJPEG) $(LDFLAGS)
 	$(CROSS_COMPILE)strip $@
 	@ls -lh $@
