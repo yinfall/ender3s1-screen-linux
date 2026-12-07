@@ -208,6 +208,38 @@ static int json_get_float_array(const char *s, const char *e, const char *key, f
     return n;
 }
 
+static int json_get_matrix(const char *s, const char *e, const char *key,
+                           float mat[KLIPPER_MESH_MAX][KLIPPER_MESH_MAX],
+                           int *out_rows, int *out_cols) {
+    const char *v = json_find_key(s, e, key);
+    if (!v || *v != '[') return -1;
+    v++;
+    int rows = 0, cols = 0;
+    while (v < e && *v && *v != ']' && rows < KLIPPER_MESH_MAX) {
+        while (v < e && (*v == ' ' || *v == ',' || *v == '\n' || *v == '\r' || *v == '\t')) v++;
+        if (*v != '[') break;
+        v++;
+        int c = 0;
+        while (v < e && *v && *v != ']' && c < KLIPPER_MESH_MAX) {
+            while (v < e && (*v == ' ' || *v == ',' || *v == '\t')) v++;
+            if (*v == ']') break;
+            char *next = NULL;
+            mat[rows][c++] = strtof(v, &next);
+            if (!next || next == v) break;
+            v = next;
+        }
+        while (v < e && *v && *v != ']') v++;
+        if (*v == ']') v++;
+        if (c > 0) {
+            if (cols == 0 || c < cols) cols = c;
+            rows++;
+        }
+    }
+    *out_rows = rows;
+    *out_cols = cols;
+    return (rows > 0 && cols > 0) ? 0 : -1;
+}
+
 /* ---------------- Low-Level HTTP Client ---------------- */
 
 static int discover_host_ip(char *out_ip, size_t out_sz) {
@@ -330,8 +362,8 @@ static void poll_moonraker_once(const char *ip) {
     int code = 0;
     char *body = http_request(
         ip, MOONRAKER_PORT, "GET",
-        "/printer/objects/query?heater_bed&extruder&print_stats&display_status&toolhead&fan&gcode_move",
-        &code, 16384);
+        "/printer/objects/query?heater_bed&extruder&print_stats&display_status&toolhead&fan&gcode_move&bed_mesh",
+        &code, 32768);
 
     if (!body || code != 200) {
         free(body);
@@ -401,6 +433,27 @@ static void poll_moonraker_once(const char *ip) {
         float ho[4] = {0};
         if (json_get_float_array(s, e, "homing_origin", ho, 4) >= 3) {
             ns.z_offset = ho[2];
+        }
+    }
+    if (json_find_obj(body, "bed_mesh", &s, &e) == 0) {
+        ns.mesh_profile[0] = '\0';
+        json_get_string(s, e, "profile_name", ns.mesh_profile, sizeof(ns.mesh_profile));
+        int mr = 0, mc = 0;
+        if (json_get_matrix(s, e, "probed_matrix", ns.mesh_pts, &mr, &mc) == 0) {
+            ns.mesh_rows = mr;
+            ns.mesh_cols = mc;
+            float mn = ns.mesh_pts[0][0], mx = ns.mesh_pts[0][0];
+            for (int r = 0; r < mr; r++) {
+                for (int c = 0; c < mc; c++) {
+                    if (ns.mesh_pts[r][c] < mn) mn = ns.mesh_pts[r][c];
+                    if (ns.mesh_pts[r][c] > mx) mx = ns.mesh_pts[r][c];
+                }
+            }
+            ns.mesh_min = mn;
+            ns.mesh_max = mx;
+        } else {
+            ns.mesh_rows = 0;
+            ns.mesh_cols = 0;
         }
     }
 

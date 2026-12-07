@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #define KLIPPER_MAX_FILES 64
+#define KLIPPER_MESH_MAX  7
 
 typedef struct {
     char path[192];       /* Exact UTF-8 filename for Moonraker API */
@@ -40,6 +41,14 @@ typedef struct {
     float speed_factor;       /* 1.0 = 100% */
     float extrude_factor;     /* 1.0 = 100% */
     float fan_speed;          /* 0.0 .. 1.0 */
+
+    /* Bed mesh heightmap */
+    char mesh_profile[32];
+    int mesh_rows;
+    int mesh_cols;
+    float mesh_pts[KLIPPER_MESH_MAX][KLIPPER_MESH_MAX];
+    float mesh_min;
+    float mesh_max;
 
     char last_msg[64];
 } KlipperState;

@@ -1,10 +1,14 @@
 /*
  * LVGL v9.2 Single-Knob Klipper Control UI for Ender-3 S1 Screen (480x272)
  *
- * Designed specifically for physical rotary encoder navigation:
- *   - Dashboard: Live Nozzle/Bed temps, print progress banner, 5 knob-focused tiles
- *   - Sub-pages: Print (Files / Active Print), Temp, Move/Home, Tune (Z-Offset/Speed/Flow/Fan), System
- *   - Click-to-edit value mode (cyan highlight) + Confirm dialog for Start/Cancel/E-Stop
+ * Features:
+ *   - Always-visible Top Bar: Status + Live Nozzle Temp + Live Bed Temp + XYZ Coordinates
+ *   - Dashboard: Big Nozzle/Bed cards, Print progress banner, 6 knob-focused action tiles
+ *   - Leveling Suite:
+ *       * Visual Bed Mesh Heightmap (colored 4x4/5x5 matrix + Calibrate / Load / Clear / Save)
+ *       * CR-Touch Probe Z-Offset Calibration Wizard (PROBE_CALIBRATE + TESTZ + ACCEPT + SAVE_CONFIG)
+ *       * 4-Corner Manual Bed Screws Assistant (BED_SCREWS_ADJUST + ACCEPT / ADJUSTED / ABORT)
+ *       * Live Z-Offset Babystepping + Save Z-Offset (Z_OFFSET_APPLY_PROBE + SAVE_CONFIG)
  */
 
 #include "klipper_ui.h"
@@ -15,17 +19,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SCREEN_W 480
-#define SCREEN_H 272
-#define DASH_TILES 5
+#define SCREEN_W      480
+#define SCREEN_H      272
+#define DASH_TILES    6
 #define MAX_LIST_ROWS 68
-#define VISIBLE_ROWS 5
+#define VISIBLE_ROWS  5
+#define MESH_UI_MAX   5
+#define MESH_BTN_CNT  5
 
 typedef enum {
     KPAGE_DASH = 0,
     KPAGE_PRINT,
     KPAGE_TEMP,
     KPAGE_MOVE,
+    KPAGE_LEVEL,
+    KPAGE_BED_MESH,
+    KPAGE_Z_CALIB,
+    KPAGE_SCREWS,
     KPAGE_TUNE,
     KPAGE_SYSTEM,
     KPAGE_CONFIRM,
@@ -36,20 +46,24 @@ typedef enum {
     CONFIRM_START_PRINT,
     CONFIRM_CANCEL_PRINT,
     CONFIRM_ESTOP,
+    CONFIRM_SAVE_CONFIG,
+    CONFIRM_SAVE_ZOFFSET,
 } ConfirmAction;
 
 typedef struct {
     char left[72];
     char right[32];
-    int tag;       /* page-specific action ID */
-    int editable;  /* 1 if click enters value-edit mode */
+    int tag;
+    int editable;
 } ListRow;
 
 static lv_obj_t *g_root = NULL;
 
-/* Top bar */
+/* Always-visible Top Bar */
 static lv_obj_t *g_status_dot = NULL;
 static lv_obj_t *g_status_lbl = NULL;
+static lv_obj_t *g_top_noz_lbl = NULL;
+static lv_obj_t *g_top_bed_lbl = NULL;
 static lv_obj_t *g_coords_lbl = NULL;
 
 /* Dashboard widgets */
@@ -67,7 +81,7 @@ static lv_obj_t *g_print_meta = NULL;
 static lv_obj_t *g_tiles[DASH_TILES];
 static lv_obj_t *g_tile_lbls[DASH_TILES];
 
-/* Generic sub-page list view (5 visible rows, smoothly scrolled by knob) */
+/* Generic sub-page list view */
 static lv_obj_t *g_list_layer = NULL;
 static lv_obj_t *g_list_title = NULL;
 static lv_obj_t *g_list_hint = NULL;
@@ -75,13 +89,23 @@ static lv_obj_t *g_row_objs[VISIBLE_ROWS];
 static lv_obj_t *g_row_left[VISIBLE_ROWS];
 static lv_obj_t *g_row_right[VISIBLE_ROWS];
 
+/* Bed Mesh visual heightmap view */
+static lv_obj_t *g_mesh_layer = NULL;
+static lv_obj_t *g_mesh_info = NULL;
+static lv_obj_t *g_mesh_empty = NULL;
+static lv_obj_t *g_mesh_cells[MESH_UI_MAX][MESH_UI_MAX];
+static lv_obj_t *g_mesh_cell_lbls[MESH_UI_MAX][MESH_UI_MAX];
+static lv_obj_t *g_mesh_btns[MESH_BTN_CNT];
+static lv_obj_t *g_mesh_btn_lbls[MESH_BTN_CNT];
+static int g_mesh_sel = 0;
+
 /* Confirm overlay */
 static lv_obj_t *g_confirm_layer = NULL;
 static lv_obj_t *g_confirm_title = NULL;
 static lv_obj_t *g_confirm_msg = NULL;
 static lv_obj_t *g_confirm_btns[2];
 
-/* Runtime UI state */
+/* Runtime state */
 static KlipperState g_ks;
 static KlipperFile g_files[KLIPPER_MAX_FILES];
 static size_t g_file_cnt = 0;
@@ -91,7 +115,7 @@ static KPage g_page = KPAGE_DASH;
 static KPage g_confirm_return_page = KPAGE_DASH;
 static ConfirmAction g_confirm_act = CONFIRM_NONE;
 static char g_confirm_file[192] = "";
-static int g_confirm_sel = 0; /* 0 = Cancel, 1 = Confirm */
+static int g_confirm_sel = 0;
 
 static int g_dash_sel = 0;
 static int g_list_sel = 0;
@@ -99,6 +123,7 @@ static int g_list_top = 0;
 static int g_editing = 0;
 static int g_edit_val = 0;
 static float g_jog_step = 10.0f;
+static float g_zcalib_step = 0.05f;
 
 static ListRow g_rows[MAX_LIST_ROWS];
 static int g_row_cnt = 0;
@@ -116,6 +141,16 @@ static void fmt_duration(float secs, char *out, size_t out_sz) {
     int rem = s % 60;
     if (h > 0) snprintf(out, out_sz, "%dh%02dm", h, m);
     else snprintf(out, out_sz, "%02d:%02d", m, rem);
+}
+
+static void send_home_if_needed_then(const char *cmd) {
+    char script[160];
+    if (strchr(g_ks.homed_axes, 'x') && strchr(g_ks.homed_axes, 'y') && strchr(g_ks.homed_axes, 'z')) {
+        klipper_send_gcode(cmd);
+    } else {
+        snprintf(script, sizeof(script), "G28\n%s", cmd);
+        klipper_send_gcode(script);
+    }
 }
 
 static void style_dash_tiles(void) {
@@ -206,6 +241,44 @@ static void rebuild_list_data(void) {
         add_row("Extruder (E)", g_ks.can_extrude ? "READY" : "COLD", 6, 1);
         add_row("Disable Motors", "M84", 7, 0);
         add_row(LV_SYMBOL_LEFT "  Back to Dashboard", "", 99, 0);
+    } else if (g_page == KPAGE_LEVEL) {
+        lv_label_set_text(g_list_title, LV_SYMBOL_LIST "  BED MESH & Z-LEVELING");
+        lv_label_set_text(g_list_hint, "CR-Touch mesh, Z-offset paper test & bed screws");
+        if (g_ks.mesh_rows > 0 && g_ks.mesh_cols > 0) {
+            snprintf(buf, sizeof(buf), "%dx%d %.2fmm", g_ks.mesh_rows, g_ks.mesh_cols,
+                     g_ks.mesh_max - g_ks.mesh_min);
+        } else {
+            snprintf(buf, sizeof(buf), "NONE");
+        }
+        add_row(LV_SYMBOL_IMAGE "  Bed Mesh Heatmap", buf, 1, 0);
+        snprintf(buf, sizeof(buf), "Z %.2f", g_ks.pos_z);
+        add_row(LV_SYMBOL_DOWN "  Probe Z-Offset Calib", buf, 2, 0);
+        add_row(LV_SYMBOL_EDIT "  4-Corner Bed Screws", "ADJUST", 3, 0);
+        snprintf(buf, sizeof(buf), "%+.2f mm", g_ks.z_offset);
+        add_row(LV_SYMBOL_SETTINGS "  Live Z-Offset Babystep", buf, 4, 0);
+        add_row(LV_SYMBOL_SAVE "  Save Z-Offset to Cfg", "SAVE", 5, 0);
+        add_row(LV_SYMBOL_LEFT "  Back to Dashboard", "", 99, 0);
+    } else if (g_page == KPAGE_Z_CALIB) {
+        lv_label_set_text(g_list_title, LV_SYMBOL_DOWN "  PROBE Z-OFFSET CALIBRATE");
+        lv_label_set_text(g_list_hint, g_editing ? "TESTZ MODE: Turn knob CW=+Z / CCW=-Z, Click done"
+                                                 : "1.Start -> 3.Paper TestZ -> 4.Accept -> 5.Save");
+        add_row("1. Start Probe Calibrate", "G28+PROBE", 1, 0);
+        snprintf(buf, sizeof(buf), "%.2f mm", g_zcalib_step);
+        add_row("2. TestZ Step Size", buf, 2, 0);
+        snprintf(buf, sizeof(buf), "Z: %.3f", g_ks.pos_z);
+        add_row("3. Adjust Nozzle (TESTZ)", buf, 3, 1);
+        add_row("4. Accept Z Height", "ACCEPT", 4, 0);
+        add_row("5. Save & Restart", "SAVE_CFG", 5, 0);
+        add_row("6. Abort Calibration", "ABORT", 6, 0);
+        add_row(LV_SYMBOL_LEFT "  Back to Leveling", "", 98, 0);
+    } else if (g_page == KPAGE_SCREWS) {
+        lv_label_set_text(g_list_title, LV_SYMBOL_EDIT "  4-CORNER BED SCREWS");
+        lv_label_set_text(g_list_hint, "Uses [bed_screws] in printer.cfg  |  Hold: Back");
+        add_row("1. Start Screws Adjust", "G28+ADJ", 1, 0);
+        add_row("2. Corner OK -> Next", "ACCEPT", 2, 0);
+        add_row("3. Adjusted -> Re-check", "ADJUSTED", 3, 0);
+        add_row("4. Abort Screws Adjust", "ABORT", 4, 0);
+        add_row(LV_SYMBOL_LEFT "  Back to Leveling", "", 98, 0);
     } else if (g_page == KPAGE_TUNE) {
         lv_label_set_text(g_list_title, LV_SYMBOL_SETTINGS "  TUNE & BABYSTEP");
         lv_label_set_text(g_list_hint, g_editing ? "EDIT MODE: Turn knob to adjust, Click done"
@@ -221,6 +294,7 @@ static void rebuild_list_data(void) {
         int fan = (g_editing && g_list_sel == 3) ? g_edit_val : (int)lroundf(g_ks.fan_speed * 100.0f);
         snprintf(buf, sizeof(buf), "%d %%", fan);
         add_row("Part Cooling Fan", buf, 4, 1);
+        add_row(LV_SYMBOL_SAVE "  Save Z-Offset", "SAVE_CFG", 5, 0);
         add_row(LV_SYMBOL_LEFT "  Back to Dashboard", "", 99, 0);
     } else if (g_page == KPAGE_SYSTEM) {
         lv_label_set_text(g_list_title, LV_SYMBOL_POWER "  SYSTEM & MODE");
@@ -273,6 +347,74 @@ static void render_list_rows(void) {
     }
 }
 
+/* Map mesh height deviation relative to midpoint into Blue -> Teal -> Green -> Amber -> Red */
+static uint32_t mesh_color_for(float val, float vmin, float vmax) {
+    float span = vmax - vmin;
+    float norm = (span > 0.02f) ? ((val - vmin) / span) : 0.5f; /* 0.0 (low) .. 1.0 (high) */
+    if (norm < 0.2f) return 0x1D4ED8;      /* Deep Blue (lowest) */
+    if (norm < 0.4f) return 0x0284C7;      /* Cyan-Blue */
+    if (norm < 0.6f) return 0x15803D;      /* Green (mid/flat) */
+    if (norm < 0.8f) return 0xD97706;      /* Amber */
+    return 0xDC2626;                       /* Red (highest) */
+}
+
+static void render_bed_mesh_view(void) {
+    char info[64];
+    int rows = g_ks.mesh_rows;
+    int cols = g_ks.mesh_cols;
+    if (rows > MESH_UI_MAX) rows = MESH_UI_MAX;
+    if (cols > MESH_UI_MAX) cols = MESH_UI_MAX;
+
+    if (rows > 0 && cols > 0) {
+        lv_obj_add_flag(g_mesh_empty, LV_OBJ_FLAG_HIDDEN);
+        snprintf(info, sizeof(info), "Mesh: %s  Rng: %.2fmm",
+                 g_ks.mesh_profile[0] ? g_ks.mesh_profile : "active",
+                 g_ks.mesh_max - g_ks.mesh_min);
+        lv_label_set_text(g_mesh_info, info);
+
+        int32_t grid_w = 224, grid_h = 180;
+        int32_t gap = 4;
+        int32_t cw = (grid_w - (cols - 1) * gap) / cols;
+        int32_t ch = (grid_h - (rows - 1) * gap) / rows;
+
+        for (int r = 0; r < MESH_UI_MAX; r++) {
+            for (int c = 0; c < MESH_UI_MAX; c++) {
+                if (r < rows && c < cols) {
+                    /* Flip Y so row 0 (front of bed) is at bottom, matching Fluidd/Mainsail */
+                    int src_r = rows - 1 - r;
+                    float v = g_ks.mesh_pts[src_r][c];
+                    lv_obj_remove_flag(g_mesh_cells[r][c], LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_set_pos(g_mesh_cells[r][c], 10 + c * (cw + gap), 32 + r * (ch + gap));
+                    lv_obj_set_size(g_mesh_cells[r][c], cw, ch);
+                    lv_obj_set_style_bg_color(g_mesh_cells[r][c],
+                                              lv_color_hex(mesh_color_for(v, g_ks.mesh_min, g_ks.mesh_max)), 0);
+                    char vtxt[12];
+                    snprintf(vtxt, sizeof(vtxt), "%+.2f", v);
+                    lv_label_set_text(g_mesh_cell_lbls[r][c], vtxt);
+                } else {
+                    lv_obj_add_flag(g_mesh_cells[r][c], LV_OBJ_FLAG_HIDDEN);
+                }
+            }
+        }
+    } else {
+        lv_label_set_text(g_mesh_info, "Mesh: Not Loaded");
+        lv_obj_remove_flag(g_mesh_empty, LV_OBJ_FLAG_HIDDEN);
+        for (int r = 0; r < MESH_UI_MAX; r++) {
+            for (int c = 0; c < MESH_UI_MAX; c++) {
+                lv_obj_add_flag(g_mesh_cells[r][c], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
+
+    for (int i = 0; i < MESH_BTN_CNT; i++) {
+        int sel = (i == g_mesh_sel);
+        lv_obj_set_style_bg_color(g_mesh_btns[i], lv_color_hex(sel ? 0xF59E0B : 0x161E30), 0);
+        lv_obj_set_style_border_color(g_mesh_btns[i], lv_color_hex(sel ? 0xFDE68A : 0x2A3650), 0);
+        lv_obj_set_style_border_width(g_mesh_btns[i], sel ? 2 : 1, 0);
+        lv_obj_set_style_text_color(g_mesh_btn_lbls[i], lv_color_hex(sel ? 0x0F1117 : 0xE2E8F0), 0);
+    }
+}
+
 static void render_confirm_btns(void) {
     for (int i = 0; i < 2; i++) {
         int sel = (i == g_confirm_sel);
@@ -289,12 +431,23 @@ static void render_confirm_btns(void) {
 static void set_page(KPage p) {
     g_page = p;
     g_editing = 0;
+    lv_obj_add_flag(g_dash_layer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_list_layer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_mesh_layer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_confirm_layer, LV_OBJ_FLAG_HIDDEN);
+
     if (p == KPAGE_DASH) {
         lv_obj_remove_flag(g_dash_layer, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(g_list_layer, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(g_confirm_layer, LV_OBJ_FLAG_HIDDEN);
         style_dash_tiles();
+    } else if (p == KPAGE_BED_MESH) {
+        g_mesh_sel = 0;
+        lv_obj_remove_flag(g_mesh_layer, LV_OBJ_FLAG_HIDDEN);
+        render_bed_mesh_view();
     } else if (p == KPAGE_CONFIRM) {
+        /* Keep previous page visible behind translucent confirm modal */
+        if (g_confirm_return_page == KPAGE_BED_MESH) lv_obj_remove_flag(g_mesh_layer, LV_OBJ_FLAG_HIDDEN);
+        else if (g_confirm_return_page == KPAGE_DASH) lv_obj_remove_flag(g_dash_layer, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(g_list_layer, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(g_confirm_layer, LV_OBJ_FLAG_HIDDEN);
         render_confirm_btns();
     } else {
@@ -303,8 +456,6 @@ static void set_page(KPage p) {
         if (p == KPAGE_PRINT && !is_printing_or_paused(&g_ks)) {
             klipper_request_file_list();
         }
-        lv_obj_add_flag(g_dash_layer, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(g_confirm_layer, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(g_list_layer, LV_OBJ_FLAG_HIDDEN);
         render_list_rows();
     }
@@ -313,7 +464,7 @@ static void set_page(KPage p) {
 static void open_confirm(ConfirmAction act, KPage ret_page, const char *title, const char *msg, const char *file) {
     g_confirm_act = act;
     g_confirm_return_page = ret_page;
-    g_confirm_sel = 0; /* default to Cancel for safety */
+    g_confirm_sel = 0;
     snprintf(g_confirm_file, sizeof(g_confirm_file), "%s", file ? file : "");
     lv_label_set_text(g_confirm_title, title);
     lv_label_set_text(g_confirm_msg, msg);
@@ -346,37 +497,55 @@ void klipper_ui_init(lv_obj_t *parent) {
     lv_obj_set_style_pad_all(g_root, 0, 0);
     lv_obj_remove_flag(g_root, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Top Status Bar */
+    /* Always-Visible Top Status Bar: [Dot + State] [Nozzle Temp] [Bed Temp] [XYZ Coords] */
     lv_obj_t *topbar = lv_obj_create(g_root);
     lv_obj_set_size(topbar, SCREEN_W, 30);
     lv_obj_set_pos(topbar, 0, 0);
     lv_obj_set_style_bg_color(topbar, lv_color_hex(0x101726), 0);
     lv_obj_set_style_bg_opa(topbar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(topbar, 0, 0);
+    lv_obj_set_style_border_color(topbar, lv_color_hex(0x1F2B44), 0);
+    lv_obj_set_style_border_width(topbar, 1, 0);
+    lv_obj_set_style_border_side(topbar, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_radius(topbar, 0, 0);
     lv_obj_set_style_pad_all(topbar, 0, 0);
     lv_obj_remove_flag(topbar, LV_OBJ_FLAG_SCROLLABLE);
 
     g_status_dot = lv_obj_create(topbar);
-    lv_obj_set_size(g_status_dot, 10, 10);
-    lv_obj_set_pos(g_status_dot, 12, 10);
+    lv_obj_set_size(g_status_dot, 9, 9);
+    lv_obj_set_pos(g_status_dot, 8, 10);
     lv_obj_set_style_radius(g_status_dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(g_status_dot, lv_color_hex(0xF59E0B), 0);
     lv_obj_set_style_border_width(g_status_dot, 0, 0);
 
     g_status_lbl = lv_label_create(topbar);
-    lv_obj_set_pos(g_status_lbl, 28, 7);
-    lv_obj_set_style_text_font(g_status_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(g_status_lbl, 22, 8);
+    lv_obj_set_width(g_status_lbl, 96);
+    lv_label_set_long_mode(g_status_lbl, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(g_status_lbl, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(g_status_lbl, lv_color_hex(0xF8FAFC), 0);
-    lv_label_set_text(g_status_lbl, "KLIPPER CONNECTING...");
+    lv_label_set_text(g_status_lbl, "CONNECT...");
+
+    g_top_noz_lbl = lv_label_create(topbar);
+    lv_obj_set_pos(g_top_noz_lbl, 122, 8);
+    lv_obj_set_width(g_top_noz_lbl, 86);
+    lv_obj_set_style_text_font(g_top_noz_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(g_top_noz_lbl, lv_color_hex(0xFB923C), 0);
+    lv_label_set_text(g_top_noz_lbl, "N:--/0");
+
+    g_top_bed_lbl = lv_label_create(topbar);
+    lv_obj_set_pos(g_top_bed_lbl, 212, 8);
+    lv_obj_set_width(g_top_bed_lbl, 84);
+    lv_obj_set_style_text_font(g_top_bed_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(g_top_bed_lbl, lv_color_hex(0x38BDF8), 0);
+    lv_label_set_text(g_top_bed_lbl, "B:--/0");
 
     g_coords_lbl = lv_label_create(topbar);
-    lv_obj_set_pos(g_coords_lbl, 240, 8);
-    lv_obj_set_width(g_coords_lbl, 228);
+    lv_obj_set_pos(g_coords_lbl, 298, 8);
+    lv_obj_set_width(g_coords_lbl, 174);
     lv_obj_set_style_text_align(g_coords_lbl, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_font(g_coords_lbl, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(g_coords_lbl, lv_color_hex(0x94A3B8), 0);
-    lv_label_set_text(g_coords_lbl, "X0 Y0 Z0");
+    lv_label_set_text(g_coords_lbl, "X0 Y0 Z0.0");
 
     /* ---------------- Dashboard Layer ---------------- */
     g_dash_layer = lv_obj_create(g_root);
@@ -475,20 +644,21 @@ void klipper_ui_init(lv_obj_t *parent) {
     lv_obj_set_width(g_print_meta, 436);
     lv_obj_set_style_text_font(g_print_meta, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(g_print_meta, lv_color_hex(0x94A3B8), 0);
-    lv_label_set_text(g_print_meta, "Hold knob 0.8s for Wheel Menu (Switch Photo / E-Stop)");
+    lv_label_set_text(g_print_meta, "Hold knob 0.8s for Wheel Menu");
 
-    /* Bottom 5 Action Tiles */
+    /* Bottom 6 Action Tiles: Print | Temp | Move | Level | Tune | Sys */
     static const char *tile_txt[DASH_TILES] = {
         LV_SYMBOL_PLAY "\nPrint",
         LV_SYMBOL_CHARGE "\nTemp",
         LV_SYMBOL_SHUFFLE "\nMove",
+        LV_SYMBOL_LIST "\nLevel",
         LV_SYMBOL_SETTINGS "\nTune",
-        LV_SYMBOL_POWER "\nSystem",
+        LV_SYMBOL_POWER "\nSys",
     };
     for (int i = 0; i < DASH_TILES; i++) {
         g_tiles[i] = lv_obj_create(g_dash_layer);
-        lv_obj_set_pos(g_tiles[i], 10 + i * 93, 176);
-        lv_obj_set_size(g_tiles[i], 88, 56);
+        lv_obj_set_pos(g_tiles[i], 8 + i * 78, 176);
+        lv_obj_set_size(g_tiles[i], 74, 56);
         lv_obj_set_style_radius(g_tiles[i], 10, 0);
         lv_obj_set_style_pad_all(g_tiles[i], 0, 0);
         lv_obj_remove_flag(g_tiles[i], LV_OBJ_FLAG_SCROLLABLE);
@@ -501,7 +671,7 @@ void klipper_ui_init(lv_obj_t *parent) {
     }
     style_dash_tiles();
 
-    /* ---------------- Sub-page List Layer ---------------- */
+    /* ---------------- Generic Sub-page List Layer ---------------- */
     g_list_layer = lv_obj_create(g_root);
     lv_obj_set_pos(g_list_layer, 0, 30);
     lv_obj_set_size(g_list_layer, SCREEN_W, SCREEN_H - 30);
@@ -542,6 +712,74 @@ void klipper_ui_init(lv_obj_t *parent) {
         lv_obj_set_style_text_font(g_row_right[i], &lv_font_montserrat_14, 0);
     }
     lv_obj_add_flag(g_list_layer, LV_OBJ_FLAG_HIDDEN);
+
+    /* ---------------- Visual Bed Mesh Heatmap Layer ---------------- */
+    g_mesh_layer = lv_obj_create(g_root);
+    lv_obj_set_pos(g_mesh_layer, 0, 30);
+    lv_obj_set_size(g_mesh_layer, SCREEN_W, SCREEN_H - 30);
+    lv_obj_set_style_bg_opa(g_mesh_layer, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(g_mesh_layer, 0, 0);
+    lv_obj_set_style_pad_all(g_mesh_layer, 0, 0);
+    lv_obj_remove_flag(g_mesh_layer, LV_OBJ_FLAG_SCROLLABLE);
+
+    g_mesh_info = lv_label_create(g_mesh_layer);
+    lv_obj_set_pos(g_mesh_info, 10, 8);
+    lv_obj_set_width(g_mesh_info, 232);
+    lv_obj_set_style_text_font(g_mesh_info, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(g_mesh_info, lv_color_hex(0xF59E0B), 0);
+
+    g_mesh_empty = lv_label_create(g_mesh_layer);
+    lv_obj_set_pos(g_mesh_empty, 18, 96);
+    lv_obj_set_width(g_mesh_empty, 210);
+    lv_obj_set_style_text_align(g_mesh_empty, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(g_mesh_empty, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(g_mesh_empty, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_text(g_mesh_empty, "No active mesh.\nClick Calibrate or Load.");
+
+    for (int r = 0; r < MESH_UI_MAX; r++) {
+        for (int c = 0; c < MESH_UI_MAX; c++) {
+            g_mesh_cells[r][c] = lv_obj_create(g_mesh_layer);
+            lv_obj_set_style_radius(g_mesh_cells[r][c], 5, 0);
+            lv_obj_set_style_border_color(g_mesh_cells[r][c], lv_color_hex(0x0B0F19), 0);
+            lv_obj_set_style_border_width(g_mesh_cells[r][c], 1, 0);
+            lv_obj_set_style_pad_all(g_mesh_cells[r][c], 0, 0);
+            lv_obj_remove_flag(g_mesh_cells[r][c], LV_OBJ_FLAG_SCROLLABLE);
+
+            g_mesh_cell_lbls[r][c] = lv_label_create(g_mesh_cells[r][c]);
+            lv_obj_set_style_text_font(g_mesh_cell_lbls[r][c], &lv_font_montserrat_12, 0);
+            lv_obj_set_style_text_color(g_mesh_cell_lbls[r][c], lv_color_hex(0xFFFFFF), 0);
+            lv_obj_center(g_mesh_cell_lbls[r][c]);
+            lv_obj_add_flag(g_mesh_cells[r][c], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    lv_obj_t *m_leg = lv_label_create(g_mesh_layer);
+    lv_obj_set_pos(m_leg, 10, 218);
+    lv_obj_set_style_text_font(m_leg, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(m_leg, lv_color_hex(0x64748B), 0);
+    lv_label_set_text(m_leg, "Blue=Low  Green=Mid  Red=High  (Front=Bot)");
+
+    static const char *mbtn_txt[MESH_BTN_CNT] = {
+        LV_SYMBOL_REFRESH "  Calibrate Mesh",
+        LV_SYMBOL_DOWNLOAD "  Load Default",
+        LV_SYMBOL_TRASH "  Clear Mesh",
+        LV_SYMBOL_SAVE "  Save & Restart",
+        LV_SYMBOL_LEFT "  Back",
+    };
+    for (int i = 0; i < MESH_BTN_CNT; i++) {
+        g_mesh_btns[i] = lv_obj_create(g_mesh_layer);
+        lv_obj_set_pos(g_mesh_btns[i], 248, 32 + i * 37);
+        lv_obj_set_size(g_mesh_btns[i], 222, 33);
+        lv_obj_set_style_radius(g_mesh_btns[i], 8, 0);
+        lv_obj_set_style_pad_all(g_mesh_btns[i], 0, 0);
+        lv_obj_remove_flag(g_mesh_btns[i], LV_OBJ_FLAG_SCROLLABLE);
+
+        g_mesh_btn_lbls[i] = lv_label_create(g_mesh_btns[i]);
+        lv_label_set_text(g_mesh_btn_lbls[i], mbtn_txt[i]);
+        lv_obj_set_style_text_font(g_mesh_btn_lbls[i], &lv_font_montserrat_14, 0);
+        lv_obj_center(g_mesh_btn_lbls[i]);
+    }
+    lv_obj_add_flag(g_mesh_layer, LV_OBJ_FLAG_HIDDEN);
 
     /* ---------------- Confirm Modal Layer ---------------- */
     g_confirm_layer = lv_obj_create(g_root);
@@ -606,35 +844,39 @@ void klipper_ui_hide(void) {
 void klipper_ui_refresh(void) {
     klipper_get_state(&g_ks);
 
-    /* Top bar status & dot color */
+    /* Top bar: State + Nozzle Temp + Bed Temp + XYZ */
     uint32_t dot_col = 0xEF4444;
-    char st_txt[48];
+    char st_txt[32];
     if (!g_ks.connected) {
-        snprintf(st_txt, sizeof(st_txt), "OFFLINE (%s)", g_ks.host_ip[0] ? g_ks.host_ip : "usb0");
+        snprintf(st_txt, sizeof(st_txt), "OFFLINE");
         dot_col = 0xEF4444;
     } else if (strcmp(g_ks.klippy_state, "ready") != 0) {
-        snprintf(st_txt, sizeof(st_txt), "KLIPPER: %s", g_ks.klippy_state);
+        snprintf(st_txt, sizeof(st_txt), "%s", g_ks.klippy_state);
         dot_col = 0xEF4444;
     } else if (strcmp(g_ks.print_state, "printing") == 0) {
-        snprintf(st_txt, sizeof(st_txt), "PRINTING  %d%%", (int)lroundf(g_ks.progress * 100.0f));
+        snprintf(st_txt, sizeof(st_txt), "PRINT %d%%", (int)lroundf(g_ks.progress * 100.0f));
         dot_col = 0x38BDF8;
     } else if (strcmp(g_ks.print_state, "paused") == 0) {
-        snprintf(st_txt, sizeof(st_txt), "PAUSED  %d%%", (int)lroundf(g_ks.progress * 100.0f));
+        snprintf(st_txt, sizeof(st_txt), "PAUSE %d%%", (int)lroundf(g_ks.progress * 100.0f));
         dot_col = 0xF59E0B;
     } else {
-        snprintf(st_txt, sizeof(st_txt), "READY  (%s)", g_ks.host_ip);
+        snprintf(st_txt, sizeof(st_txt), "READY");
         dot_col = 0x22C55E;
     }
     lv_obj_set_style_bg_color(g_status_dot, lv_color_hex(dot_col), 0);
     lv_label_set_text(g_status_lbl, st_txt);
 
+    char tbuf[40];
+    snprintf(tbuf, sizeof(tbuf), "N:%.0f/%.0f", g_ks.extruder_temp, g_ks.extruder_target);
+    lv_label_set_text(g_top_noz_lbl, tbuf);
+    snprintf(tbuf, sizeof(tbuf), "B:%.0f/%.0f", g_ks.bed_temp, g_ks.bed_target);
+    lv_label_set_text(g_top_bed_lbl, tbuf);
+
     char cbuf[64];
-    snprintf(cbuf, sizeof(cbuf), "X%.1f Y%.1f Z%.2f", g_ks.pos_x, g_ks.pos_y, g_ks.pos_z);
+    snprintf(cbuf, sizeof(cbuf), "X%.0f Y%.0f Z%.2f", g_ks.pos_x, g_ks.pos_y, g_ks.pos_z);
     lv_label_set_text(g_coords_lbl, cbuf);
 
-    /* Dashboard telemetry */
     if (g_page == KPAGE_DASH) {
-        char tbuf[32];
         snprintf(tbuf, sizeof(tbuf), "%.1f C", g_ks.extruder_temp);
         lv_label_set_text(g_noz_val, tbuf);
         snprintf(tbuf, sizeof(tbuf), "/ %.0f C", g_ks.extruder_target);
@@ -675,12 +917,14 @@ void klipper_ui_refresh(void) {
         }
 
         char meta[96];
-        snprintf(meta, sizeof(meta), "Spd %d%%  |  Flw %d%%  |  Fan %d%%  |  Z-Off %+.2f",
+        snprintf(meta, sizeof(meta), "Spd %d%% | Fan %d%% | Z %+.2f | Mesh %s",
                  (int)lroundf(g_ks.speed_factor * 100.0f),
-                 (int)lroundf(g_ks.extrude_factor * 100.0f),
                  (int)lroundf(g_ks.fan_speed * 100.0f),
-                 g_ks.z_offset);
+                 g_ks.z_offset,
+                 g_ks.mesh_profile[0] ? g_ks.mesh_profile : "off");
         lv_label_set_text(g_print_meta, meta);
+    } else if (g_page == KPAGE_BED_MESH) {
+        render_bed_mesh_view();
     } else if (g_page != KPAGE_CONFIRM) {
         render_list_rows();
     }
@@ -693,10 +937,8 @@ static int handle_list_click(void) {
     int tag = g_rows[g_list_sel].tag;
     char gcode[96];
 
-    if (tag == 99) {
-        set_page(KPAGE_DASH);
-        return KUI_RET_HANDLED;
-    }
+    if (tag == 99) { set_page(KPAGE_DASH); return KUI_RET_HANDLED; }
+    if (tag == 98) { set_page(KPAGE_LEVEL); return KUI_RET_HANDLED; }
 
     if (g_page == KPAGE_PRINT) {
         if (is_printing_or_paused(&g_ks)) {
@@ -716,44 +958,56 @@ static int handle_list_click(void) {
     } else if (g_page == KPAGE_TEMP) {
         if (tag == 1) {
             if (!g_editing) { g_editing = 1; g_edit_val = (int)lroundf(g_ks.extruder_target); }
-            else {
-                g_editing = 0;
-                snprintf(gcode, sizeof(gcode), "M104 S%d", g_edit_val);
-                klipper_send_gcode(gcode);
-            }
+            else { g_editing = 0; snprintf(gcode, sizeof(gcode), "M104 S%d", g_edit_val); klipper_send_gcode(gcode); }
         } else if (tag == 2) {
             if (!g_editing) { g_editing = 1; g_edit_val = (int)lroundf(g_ks.bed_target); }
-            else {
-                g_editing = 0;
-                snprintf(gcode, sizeof(gcode), "M140 S%d", g_edit_val);
-                klipper_send_gcode(gcode);
-            }
-        } else if (tag == 3) {
-            klipper_send_gcode("M104 S200\nM140 S60");
-        } else if (tag == 4) {
-            klipper_send_gcode("M104 S240\nM140 S70");
-        } else if (tag == 5) {
-            klipper_send_gcode("TURN_OFF_HEATERS");
-        }
+            else { g_editing = 0; snprintf(gcode, sizeof(gcode), "M140 S%d", g_edit_val); klipper_send_gcode(gcode); }
+        } else if (tag == 3) klipper_send_gcode("M104 S200\nM140 S60");
+        else if (tag == 4)   klipper_send_gcode("M104 S240\nM140 S70");
+        else if (tag == 5)   klipper_send_gcode("TURN_OFF_HEATERS");
         render_list_rows();
     } else if (g_page == KPAGE_MOVE) {
-        if (tag == 1) {
-            klipper_send_gcode("G28");
-        } else if (tag == 2) {
+        if (tag == 1) klipper_send_gcode("G28");
+        else if (tag == 2) {
             if (g_jog_step < 0.5f) g_jog_step = 1.0f;
             else if (g_jog_step < 5.0f) g_jog_step = 10.0f;
             else if (g_jog_step < 25.0f) g_jog_step = 50.0f;
             else g_jog_step = 0.1f;
-        } else if (tag >= 3 && tag <= 6) {
-            g_editing = !g_editing;
-        } else if (tag == 7) {
-            klipper_send_gcode("M84");
+        } else if (tag >= 3 && tag <= 6) g_editing = !g_editing;
+        else if (tag == 7) klipper_send_gcode("M84");
+        render_list_rows();
+    } else if (g_page == KPAGE_LEVEL) {
+        if (tag == 1) set_page(KPAGE_BED_MESH);
+        else if (tag == 2) set_page(KPAGE_Z_CALIB);
+        else if (tag == 3) set_page(KPAGE_SCREWS);
+        else if (tag == 4) set_page(KPAGE_TUNE);
+        else if (tag == 5) {
+            open_confirm(CONFIRM_SAVE_ZOFFSET, KPAGE_LEVEL, "Save Z-Offset?",
+                         "Apply babystep to probe & restart Klipper?", NULL);
         }
+    } else if (g_page == KPAGE_Z_CALIB) {
+        if (tag == 1) send_home_if_needed_then("PROBE_CALIBRATE");
+        else if (tag == 2) {
+            if (g_zcalib_step < 0.02f) g_zcalib_step = 0.05f;
+            else if (g_zcalib_step < 0.08f) g_zcalib_step = 0.10f;
+            else if (g_zcalib_step < 0.30f) g_zcalib_step = 0.50f;
+            else g_zcalib_step = 0.01f;
+        } else if (tag == 3) g_editing = !g_editing;
+        else if (tag == 4) klipper_send_gcode("ACCEPT");
+        else if (tag == 5) {
+            open_confirm(CONFIRM_SAVE_CONFIG, KPAGE_Z_CALIB, "Save Config?",
+                         "Write new Z-offset to printer.cfg & restart?", NULL);
+        } else if (tag == 6) klipper_send_gcode("ABORT");
+        render_list_rows();
+    } else if (g_page == KPAGE_SCREWS) {
+        if (tag == 1) send_home_if_needed_then("BED_SCREWS_ADJUST");
+        else if (tag == 2) klipper_send_gcode("ACCEPT");
+        else if (tag == 3) klipper_send_gcode("ADJUSTED");
+        else if (tag == 4) klipper_send_gcode("ABORT");
         render_list_rows();
     } else if (g_page == KPAGE_TUNE) {
-        if (tag == 1) {
-            g_editing = !g_editing;
-        } else if (tag == 2) {
+        if (tag == 1) g_editing = !g_editing;
+        else if (tag == 2) {
             if (!g_editing) { g_editing = 1; g_edit_val = (int)lroundf(g_ks.speed_factor * 100.0f); }
             else { g_editing = 0; snprintf(gcode, sizeof(gcode), "M220 S%d", g_edit_val); klipper_send_gcode(gcode); }
         } else if (tag == 3) {
@@ -767,6 +1021,9 @@ static int handle_list_click(void) {
                 snprintf(gcode, sizeof(gcode), "M106 S%d", pwm);
                 klipper_send_gcode(gcode);
             }
+        } else if (tag == 5) {
+            open_confirm(CONFIRM_SAVE_ZOFFSET, KPAGE_TUNE, "Save Z-Offset?",
+                         "Apply babystep to probe & restart Klipper?", NULL);
         }
         render_list_rows();
     } else if (g_page == KPAGE_SYSTEM) {
@@ -796,6 +1053,9 @@ static void handle_edit_rotate(int dir) {
         else if (tag == 5) snprintf(gcode, sizeof(gcode), "G91\nG1 Z%.2f F600\nG90", d);
         else if (tag == 6 && g_ks.can_extrude) snprintf(gcode, sizeof(gcode), "M83\nG1 E%.2f F300", d);
         else return;
+        klipper_send_gcode(gcode);
+    } else if (g_page == KPAGE_Z_CALIB && tag == 3) {
+        snprintf(gcode, sizeof(gcode), "TESTZ Z=%+.3f", (float)dir * g_zcalib_step);
         klipper_send_gcode(gcode);
     } else if (g_page == KPAGE_TUNE) {
         if (tag == 1) {
@@ -837,6 +1097,14 @@ int klipper_ui_handle_event(int ev) {
                     klipper_emergency_stop();
                     set_page(KPAGE_DASH);
                     return KUI_RET_HANDLED;
+                } else if (g_confirm_act == CONFIRM_SAVE_CONFIG) {
+                    klipper_send_gcode("SAVE_CONFIG");
+                    set_page(KPAGE_DASH);
+                    return KUI_RET_HANDLED;
+                } else if (g_confirm_act == CONFIRM_SAVE_ZOFFSET) {
+                    klipper_send_gcode("Z_OFFSET_APPLY_PROBE\nSAVE_CONFIG");
+                    set_page(KPAGE_DASH);
+                    return KUI_RET_HANDLED;
                 }
             }
             set_page(g_confirm_return_page);
@@ -855,19 +1123,45 @@ int klipper_ui_handle_event(int ev) {
             if (g_dash_sel == 0) set_page(KPAGE_PRINT);
             else if (g_dash_sel == 1) set_page(KPAGE_TEMP);
             else if (g_dash_sel == 2) set_page(KPAGE_MOVE);
-            else if (g_dash_sel == 3) set_page(KPAGE_TUNE);
-            else if (g_dash_sel == 4) set_page(KPAGE_SYSTEM);
+            else if (g_dash_sel == 3) set_page(KPAGE_LEVEL);
+            else if (g_dash_sel == 4) set_page(KPAGE_TUNE);
+            else if (g_dash_sel == 5) set_page(KPAGE_SYSTEM);
         } else if (ev == KUI_EV_LONG_PRESS) {
             return KUI_RET_OPEN_WHEEL;
         }
         return KUI_RET_HANDLED;
     }
 
-    /* Sub-page navigation */
+    if (g_page == KPAGE_BED_MESH) {
+        if (ev == KUI_EV_LONG_PRESS) {
+            set_page(KPAGE_LEVEL);
+        } else if (ev == KUI_EV_ROT_CW) {
+            g_mesh_sel = (g_mesh_sel + 1) % MESH_BTN_CNT;
+            render_bed_mesh_view();
+        } else if (ev == KUI_EV_ROT_CCW) {
+            g_mesh_sel = (g_mesh_sel == 0) ? (MESH_BTN_CNT - 1) : (g_mesh_sel - 1);
+            render_bed_mesh_view();
+        } else if (ev == KUI_EV_CLICK) {
+            if (g_mesh_sel == 0) send_home_if_needed_then("BED_MESH_CALIBRATE");
+            else if (g_mesh_sel == 1) klipper_send_gcode("BED_MESH_PROFILE LOAD=default");
+            else if (g_mesh_sel == 2) klipper_send_gcode("BED_MESH_CLEAR");
+            else if (g_mesh_sel == 3) {
+                open_confirm(CONFIRM_SAVE_CONFIG, KPAGE_BED_MESH, "Save Bed Mesh?",
+                             "Write mesh to printer.cfg & restart Klipper?", NULL);
+            } else if (g_mesh_sel == 4) {
+                set_page(KPAGE_LEVEL);
+            }
+        }
+        return KUI_RET_HANDLED;
+    }
+
+    /* List sub-pages */
     if (ev == KUI_EV_LONG_PRESS) {
         if (g_editing) {
             g_editing = 0;
             render_list_rows();
+        } else if (g_page == KPAGE_Z_CALIB || g_page == KPAGE_SCREWS) {
+            set_page(KPAGE_LEVEL);
         } else {
             set_page(KPAGE_DASH);
         }

@@ -422,7 +422,9 @@ static void wheel_layout_apply(void) {
     lv_obj_set_pos(g_wheel_inner, WHEEL_CX + sx - WHEEL_R_INNER, WHEEL_CY - WHEEL_R_INNER);
     lv_obj_set_pos(g_wheel_arrow, SCREEN_W - 22 + sx, WHEEL_CY - 12);
 
-    float base_tick_deg = -pos * WHEEL_STEP_DEG;
+    /* Rotate ticks physically WITH the right-side knob:
+     * CW (pos+) increases angle in screen coords (180->205), moving left-side arc UP! */
+    float base_tick_deg = pos * WHEEL_STEP_DEG;
     for (int t = 0; t < WHEEL_TICK_CNT; t++) {
         float deg = base_tick_deg + (float)t * (360.0f / (float)WHEEL_TICK_CNT);
         float rad = deg * (3.14159265f / 180.0f);
@@ -442,7 +444,8 @@ static void wheel_layout_apply(void) {
         if (delta < -(float)MENU_ITEM_COUNT * 0.5f) delta += (float)MENU_ITEM_COUNT;
 
         float ad = fabsf(delta);
-        float theta_deg = 180.0f + delta * WHEEL_STEP_DEG;
+        /* Minus sign: next item (delta=+1) sits below center (155 deg, y>136) and rolls UP on CW! */
+        float theta_deg = 180.0f - delta * WHEEL_STEP_DEG;
         float rad = theta_deg * (3.14159265f / 180.0f);
 
         int32_t item_w = (ad < 0.45f) ? 132 : 118;
