@@ -45,11 +45,11 @@
 		regulator-max-microvolt = <3300000>;
 	};
 
-	/* Rotary Encoder A/B wired to 10-Pin UART2 pads (PE7 / PE8) */
+	/* Rotary Encoder A/B wired to 10-Pin UART2 pads (PE8/PE7 order for CW = +1) */
 	rotary_encoder: rotary-encoder {
 		compatible = "rotary-encoder";
-		gpios = <&pio 4 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>,
-			<&pio 4 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		gpios = <&pio 4 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>,
+			<&pio 4 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
 		linux,axis = <REL_X>;
 		rotary-encoder,relative-axis;
 		rotary-encoder,steps-per-period = <2>;
