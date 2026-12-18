@@ -5,14 +5,13 @@ set -e
 # Builds a 96MB MBR raw image suitable for flashing with Rufus / BalenaEtcher:
 # - Sector 16: U-Boot SPL + U-Boot Main (8KB offset)
 # - Partition 1 (47MB, FAT32): BOOT (boot.scr, zImage, DTB)
-# - Partition 2 (48MB, EXT4): ROOTFS (Persistent Read-Write Linux Root Filesystem)
+# - Partition 2 (48MB, EXT4): MARLIN (G-code storage)
 # Supports both local WSL and GitHub Actions environments
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-$REPO_DIR/build}"
 OUTPUT_DIR="${OUTPUT_DIR:-$REPO_DIR/output}"
 IMG_PATH="$OUTPUT_DIR/ender3s1_linux.img"
-ROOTFS="${ROOTFS:-$BUILD_DIR/rootfs}"
 TMP_DIR="/tmp/ender3s1_img_build_$$"
 
 mkdir -p "$OUTPUT_DIR" "$TMP_DIR"
@@ -33,14 +32,11 @@ mcopy -i "$TMP_DIR/part1.fat" "$OUTPUT_DIR/boot.scr" ::
 mcopy -i "$TMP_DIR/part1.fat" "$OUTPUT_DIR/suniv-f1c100s-licheepi-nano.dtb" ::
 mcopy -i "$TMP_DIR/part1.fat" "$OUTPUT_DIR/zImage" ::
 
-# 2. Create 48MB EXT4 ROOTFS partition populated with rootfs
+# 2. The kernel embeds BusyBox. Keep the ext4 partition dedicated to G-code.
 echo "[2/5] Preparing Partition 2: EXT4 ROOTFS (48MB)..."
 dd if=/dev/zero of="$TMP_DIR/part2.ext4" bs=1M count=48 status=none
-if [ -d "$ROOTFS" ]; then
-    mkfs.ext4 -F -L "ROOTFS" -d "$ROOTFS" "$TMP_DIR/part2.ext4" >/dev/null 2>&1
-else
-    mkfs.ext4 -F -L "ROOTFS" "$TMP_DIR/part2.ext4" >/dev/null 2>&1
-fi
+mkdir -p "$TMP_DIR/storage/GCODE"
+mkfs.ext4 -F -L "MARLIN" -d "$TMP_DIR/storage" "$TMP_DIR/part2.ext4" >/dev/null 2>&1
 
 # 3. Create 96MB disk image with MBR partition table
 echo "[3/5] Creating 96MB MBR partition table..."

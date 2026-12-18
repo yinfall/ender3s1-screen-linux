@@ -1,0 +1,11 @@
+--- a/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/sw.c
++++ b/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/sw.c
+@@ -132,7 +132,7 @@
+ };
+ 
+ static struct rtl_mod_params rtl92cu_mod_params = {
+-	.sw_crypto = 0,
++	.sw_crypto = 1,
+ 	.debug_level = 0,
+ 	.debug_mask = 0,
+ };

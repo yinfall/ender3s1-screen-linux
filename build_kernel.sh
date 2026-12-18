@@ -2,7 +2,7 @@
 set -e
 
 # Linux 6.6 LTS Kernel Builder for Ender 3 S1 Screen (F1C100s)
-# Builds zImage with built-in Busybox initramfs, DEBUG_LL UART2 console, and LCD SimpleFB
+# Builds zImage with built-in Busybox initramfs, UART2 storage, and LCD SimpleFB
 # Supports both local WSL and GitHub Actions environments
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,16 +26,21 @@ if [ ! -d "linux-6.6.75" ]; then
 fi
 cd linux-6.6.75
 
-echo "=== 2.5. Applying Kernel Patches (MUSB RX FIFO Regression Fix) ==="
-MUSB_PATCH="$REPO_DIR/patches/0002-linux-musb-fix-rx-fifo-flush-regression.patch"
-if [ -f "$MUSB_PATCH" ]; then
-    if patch -p1 --dry-run -R -s < "$MUSB_PATCH" >/dev/null 2>&1; then
-        echo "MUSB RX FIFO patch already applied; skipping."
-    else
-        patch -p1 < "$MUSB_PATCH"
-        echo "Applied MUSB RX FIFO patch cleanly."
+echo "=== 2.5. Applying Kernel Patches (MUSB RX FIFO + Host/Speed + RTL8192CU Fixes) ==="
+for PFILE in \
+    "$REPO_DIR/patches/0002-linux-musb-fix-rx-fifo-flush-regression.patch" \
+    "$REPO_DIR/patches/0003-linux-musb-sunxi-host-mode-and-speed.patch" \
+    "$REPO_DIR/patches/0004-linux-rtl8192cu-default-swenc.patch" \
+    "$REPO_DIR/patches/0005-linux-rtl8192cu-f1c100s-rx-tune.patch"; do
+    if [ -f "$PFILE" ]; then
+        if patch -p1 --dry-run -R -s < "$PFILE" >/dev/null 2>&1; then
+            echo "Patch $(basename "$PFILE") already applied; skipping."
+        else
+            patch -p1 < "$PFILE"
+            echo "Applied $(basename "$PFILE") cleanly."
+        fi
     fi
-fi
+done
 
 echo "=== 3. Configuring Kernel (sunxi_defconfig base) ==="
 make ARCH=arm sunxi_defconfig
@@ -45,28 +50,25 @@ sed -i 's/CONFIG_ARCH_MULTI_V7=y/# CONFIG_ARCH_MULTI_V7 is not set/' .config
 sed -i 's/CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y/# CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE is not set/' .config
 sed -i 's/CONFIG_USB_MUSB_HOST=y/# CONFIG_USB_MUSB_HOST is not set/' .config
 sed -i 's/CONFIG_USB_MUSB_GADGET=y/# CONFIG_USB_MUSB_GADGET is not set/' .config
+# Reclaim ~2-3 MB RAM on 32MB DDR by disabling unused sunxi desktop/server subsystems
+for sym in CONFIG_ATA CONFIG_NFS_FS CONFIG_ROOT_NFS CONFIG_SUNRPC CONFIG_SOUND CONFIG_DRM CONFIG_BT CONFIG_CAN CONFIG_MEDIA_SUPPORT CONFIG_STAGING; do
+    sed -i "s/^${sym}=[ym]/# ${sym} is not set/" .config
+done
 echo 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' >> .config
 
 # Ensure Allwinner SUNIV & Core peripherals are enabled
 cat << EOF >> .config
 CONFIG_MACH_SUNIV=y
 
-# Serial 8250 & Low-level Debug Console (UART2 on PE7/PE8)
+# Dedicated storage link on UART2
 CONFIG_SERIAL_8250=y
 CONFIG_SERIAL_8250_CONSOLE=y
 CONFIG_SERIAL_8250_NR_UARTS=4
 CONFIG_SERIAL_8250_RUNTIME_UARTS=4
 CONFIG_SERIAL_8250_DW=y
 CONFIG_SERIAL_OF_PLATFORM=y
-CONFIG_DEBUG_KERNEL=y
-CONFIG_DEBUG_LL=y
-CONFIG_DEBUG_LL_UART_8250=y
-CONFIG_DEBUG_LL_INCLUDE="debug/8250.S"
-CONFIG_DEBUG_UART_PHYS=0x01c25800
-CONFIG_DEBUG_UART_VIRT=0xf1c25800
-CONFIG_DEBUG_UART_8250_SHIFT=2
-CONFIG_DEBUG_UART_8250_WORD=y
-CONFIG_EARLY_PRINTK=y
+# CONFIG_DEBUG_LL is not set
+CONFIG_UNIX=y
 
 # Display & SimpleFB
 CONFIG_FB=y
@@ -98,6 +100,48 @@ CONFIG_USB_CONFIGFS_MASS_STORAGE=y
 CONFIG_USB_CONFIGFS_NCM=y
 CONFIG_USB_CONFIGFS_RNDIS=y
 CONFIG_USB_CONFIGFS_ECM=y
+
+# Wireless LAN: Realtek RTL8188CUS USB WiFi (0bda:8176) via proven rtl8192cu driver
+# Disable default WiFi power-save (CFG80211_DEFAULT_PS) for low latency and stable throughput
+CONFIG_NET=y
+CONFIG_PACKET=y
+CONFIG_WIRELESS=y
+CONFIG_WEXT_CORE=y
+CONFIG_WEXT_PROC=y
+CONFIG_CFG80211=y
+# CONFIG_CFG80211_DEFAULT_PS is not set
+CONFIG_CFG80211_WEXT=y
+CONFIG_MAC80211=y
+CONFIG_WLAN=y
+CONFIG_WLAN_VENDOR_REALTEK=y
+CONFIG_RTL_CARDS=y
+CONFIG_RTLWIFI=y
+CONFIG_RTLWIFI_USB=y
+CONFIG_RTL8192C_COMMON=y
+CONFIG_RTL8192CU=y
+# CONFIG_RTLWIFI_DEBUG is not set
+# CONFIG_RTL8XXXU is not set
+CONFIG_CRYPTO_AES=y
+CONFIG_CRYPTO_CCM=y
+CONFIG_CRYPTO_GCM=y
+CONFIG_CRYPTO_CMAC=y
+CONFIG_CRYPTO_ARC4=y
+CONFIG_CRYPTO_LIB_ARC4=y
+CONFIG_CRYPTO_MICHAEL_MIC=y
+CONFIG_CRYPTO_SHA1=y
+CONFIG_CRYPTO_SHA256=y
+CONFIG_FW_LOADER=y
+
+# Keep unused desktop subsystems disabled
+# CONFIG_ATA is not set
+# CONFIG_NFS_FS is not set
+# CONFIG_SUNRPC is not set
+# CONFIG_SOUND is not set
+# CONFIG_DRM is not set
+# CONFIG_BT is not set
+# CONFIG_CAN is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_STAGING is not set
 
 # Filesystem support
 CONFIG_EXT4_FS=y

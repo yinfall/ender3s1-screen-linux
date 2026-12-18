@@ -1,0 +1,15 @@
+--- a/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.h
++++ b/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.h
+@@ -5,10 +5,10 @@
+ #define __RTL92CU_TRX_H__
+ 
+ #define RTL92C_USB_BULK_IN_NUM			1
+-#define RTL92C_NUM_RX_URBS			8
++#define RTL92C_NUM_RX_URBS			4
+ #define RTL92C_NUM_TX_URBS			32
+ 
+-#define RTL92C_SIZE_MAX_RX_BUFFER		15360   /* 8192 */
++#define RTL92C_SIZE_MAX_RX_BUFFER		4096    /* F1C100s PIO */
+ #define RX_DRV_INFO_SIZE_UNIT			8
+ 
+ #define RTL_AGG_ON				1

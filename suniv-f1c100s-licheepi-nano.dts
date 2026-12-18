@@ -27,7 +27,6 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
-		stdout-path = "serial0:115200n8";
 
 		framebuffer-lcd0 {
 			compatible = "allwinner,simple-framebuffer", "simple-framebuffer";

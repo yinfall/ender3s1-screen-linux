@@ -30,6 +30,9 @@ fi
 
 echo "=== 3. Compiling U-Boot ==="
 make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- licheepi_nano_defconfig
+# The MCU can be transmitting while the screen reboots. Never accept console input.
+scripts/config --set-val BOOTDELAY -2 -e SPL_SILENT_CONSOLE -e SILENT_CONSOLE
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- olddefconfig
 make -j$(nproc) ARCH=arm CROSS_COMPILE=arm-linux-gnueabi-
 
 echo "=== 4. Exporting U-Boot Binary ==="
