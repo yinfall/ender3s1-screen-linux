@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ender-3 S1 Marlin Screen</title>
+<style>
+:root{--bg:#0b111a;--card:#141e2e;--card2:#101927;--bd:#23334b;--txt:#f8fafc;--mut:#94a3b8;--teal:#14b8a6;--teal2:#0f766e;--org:#f97316;--sky:#38bdf8;--grn:#22c55e;--red:#dc2626;--amb:#f59e0b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);line-height:1.45;padding-bottom:32px}
+header{position:sticky;top:0;z-index:10;background:rgba(16,25,39,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--bd);padding:10px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.dot{width:11px;height:11px;border-radius:50%;background:#64748b;box-shadow:0 0 8px currentColor}
+.badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.badge{font-size:12px;padding:3px 8px;border-radius:6px;background:#172234;border:1px solid var(--bd);color:var(--mut)}
+.badge.on{color:#34d399;border-color:#155e59;background:#0d2c2b}
+.badge.warn{color:#fde68a;border-color:#92400e;background:#451a03}
+.btn{cursor:pointer;border:1px solid var(--bd);background:#1b2940;color:var(--txt);padding:7px 12px;border-radius:7px;font-size:13px;font-weight:600;transition:.15s}
+.btn:hover{border-color:var(--teal);background:#1f324d}
+.btn:active{transform:scale(.97)}
+.btn-p{background:var(--teal2);border-color:var(--teal);color:#fff}
+.btn-p:hover{background:#0d9488}
+.btn-r{background:#7f1d1d;border-color:var(--red);color:#fee2e2}
+.btn-r:hover{background:var(--red);color:#fff}
+.btn-a{background:#78350f;border-color:var(--amb);color:#fef3c7}
+.btn-sm{padding:4px 9px;font-size:12px}
+.wrap{max-width:1240px;margin:14px auto;padding:0 14px;display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--teal);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.c6{grid-column:span 6}.c12{grid-column:span 12}.c4{grid-column:span 4}.c8{grid-column:span 8}
+@media(max-width:860px){.c6,.c4,.c8{grid-column:span 12}}
+.tgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.tbox{background:var(--card2);border:1px solid var(--bd);border-radius:9px;padding:10px}
+.tbox .lbl{font-size:12px;color:var(--mut);display:flex;justify-content:space-between}
+.tbox .val{font-size:24px;font-weight:700;margin:4px 0}
+.bar{height:5px;border-radius:3px;background:#1e293b;overflow:hidden;margin-bottom:8px}
+.bar>i{display:block;height:100%;transition:width .3s}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+input[type=number],input[type=text]{background:#0d1522;border:1px solid var(--bd);color:var(--txt);border-radius:6px;padding:6px 8px;font-size:13px;width:78px}
+input[type=text]{width:100%;flex:1}
+input[type=range]{accent-color:var(--teal);flex:1}
+canvas{width:100%;height:110px;background:#0d1522;border:1px solid var(--bd);border-radius:8px;display:block}
+.job-bar{height:10px;border-radius:5px;background:#1e293b;overflow:hidden;margin:8px 0}
+.job-bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--teal2),var(--teal));transition:width .3s}
+.coords{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.coord{background:var(--card2);border:1px solid var(--bd);border-radius:8px;padding:7px;text-align:center}
+.coord small{display:block;font-size:11px;color:var(--mut)}
+.coord b{font-size:16px}
+.jog{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.tab{padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;background:var(--card2);border:1px solid var(--bd);color:var(--mut)}
+.tab.act{background:var(--teal2);border-color:var(--teal);color:#fff}
+.drop{border:2px dashed #334155;border-radius:10px;padding:14px;text-align:center;color:var(--mut);font-size:13px;margin-bottom:10px;transition:.15s;cursor:pointer}
+.drop.over{border-color:var(--teal);background:#0f292b;color:#fff}
+.flist{max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.fitem{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--card2);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font-size:13px}
+.fitem .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-weight:500}
+.fitem .sz{color:var(--mut);font-size:12px;white-space:nowrap}
+.log{background:#090f18;border:1px solid var(--bd);border-radius:8px;padding:8px;height:120px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#cbd5e1;margin-bottom:8px;white-space:pre-wrap}
+.plr{background:#451a03;border:1px solid var(--amb);border-radius:10px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.toast{position:fixed;bottom:16px;right:16px;background:#115e59;border:1px solid var(--teal);color:#fff;padding:9px 14px;border-radius:8px;font-size:13px;display:none;z-index:50;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.tip{font-size:12px;color:var(--mut);background:#0d1522;border:1px solid var(--bd);border-radius:8px;padding:9px 11px;line-height:1.6}
+.tip code{color:#5eead4;background:#142632;padding:1px 5px;border-radius:4px}
+.kv{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:7px 0;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="dot" id="sdot"></span>
+    <span>Ender-3 S1 Marlin</span>
+    <span class="badge" id="stxt">CONNECTING</span>
+  </div>
+  <div class="badges">
+    <span class="badge" id="bxyz">XYZ</span>
+    <span class="badge" id="babl">ABL</span>
+    <span class="badge" id="busb">USB</span>
+    <span class="badge" id="bwifi" style="display:none">WiFi</span>
+    <span class="badge" id="bmem">--</span>
+    <button class="btn btn-r btn-sm" onclick="estop()">E-STOP</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="c12 plr" id="plrBox" style="display:none">
+    <div><b>检测到中断打印（断电续打）</b>：<span id="plrInfo"></span></div>
+    <div class="row">
+      <button class="btn btn-p btn-sm" onclick="ctl({action:'plr_resume'})">恢复续打</button>
+      <button class="btn btn-sm" onclick="ctl({action:'plr_discard'})">清除记录</button>
+    </div>
+  </div>
+
+  <!-- Job & Tune -->
+  <div class="card c6">
+    <h2><span>打印任务与实时调参</span><span id="jobTime" style="color:var(--mut);font-weight:500">00:00</span></h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <b id="jobFile" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">空闲待机</b>
+      <b id="jobPct" style="color:var(--teal)">0%</b>
+    </div>
+    <div class="job-bar"><i id="jobBar" style="width:0%"></i></div>
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn btn-p" id="btnPR" onclick="pauseResume()">暂停</button>
+      <button class="btn btn-r" onclick="cancelJob()">取消打印</button>
+      <button class="btn btn-a" id="btnConfirm" style="display:none" onclick="ctl({action:'confirm'})">确认继续</button>
+    </div>
+    <div class="kv">
+      <span style="min-width:74px">风扇 <b id="vFan">0%</b></span>
+      <input type="range" id="rFan" min="0" max="100" step="5" value="0" onchange="ctl({action:'fan',value:Math.round(this.value*2.55)})">
+    </div>
+    <div class="kv">
+      <span style="min-width:74px">速度 <b id="vSpd">100%</b></span>
+      <input type="range" id="rSpd" min="20" max="300" step="5" value="100" onchange="ctl({action:'feedrate',value:+this.value})">
+    </div>
+    <div class="kv">
+      <span style="min-width:74px">流量 <b id="vFlw">100%</b></span>
+      <input type="range" id="rFlw" min="50" max="200" step="5" value="100" onchange="ctl({action:'flow',value:+this.value})">
+    </div>
+    <div class="kv">
+      <span>Z-Offset: <b id="vZoff" style="color:var(--sky)">0.00 mm</b></span>
+      <div class="row">
+        <button class="btn btn-sm" onclick="ctl({action:'babystep',delta:-5})">-0.05</button>
+        <button class="btn btn-sm" onclick="ctl({action:'babystep',delta:-1})">-0.01</button>
+        <button class="btn btn-sm" onclick="ctl({action:'babystep',delta:1})">+0.01</button>
+        <button class="btn btn-sm" onclick="ctl({action:'babystep',delta:5})">+0.05</button>
+        <button class="btn btn-sm btn-p" onclick="gcode('M500')">M500</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Temperatures -->
+  <div class="card c6">
+    <h2><span>温度控制</span><button class="btn btn-sm btn-r" onclick="ctl({action:'cooldown'})">一键冷却</button></h2>
+    <div class="tgrid">
+      <div class="tbox">
+        <div class="lbl"><span>喷头 NOZZLE</span><span style="color:var(--org)" id="nozTgt">/ 0°C</span></div>
+        <div class="val" id="nozVal">--.- °C</div>
+        <div class="bar"><i id="nozBar" style="width:0%;background:var(--org)"></i></div>
+        <div class="row">
+          <input type="number" id="inNoz" min="0" max="260" step="5" value="200">
+          <button class="btn btn-sm btn-p" onclick="ctl({action:'hotend',value:+g('inNoz').value})">设定</button>
+          <button class="btn btn-sm" onclick="ctl({action:'hotend',value:0})">关</button>
+        </div>
+      </div>
+      <div class="tbox">
+        <div class="lbl"><span>热床 BED</span><span style="color:var(--sky)" id="bedTgt">/ 0°C</span></div>
+        <div class="val" id="bedVal">--.- °C</div>
+        <div class="bar"><i id="bedBar" style="width:0%;background:var(--sky)"></i></div>
+        <div class="row">
+          <input type="number" id="inBed" min="0" max="110" step="5" value="60">
+          <button class="btn btn-sm btn-p" onclick="ctl({action:'bed',value:+g('inBed').value})">设定</button>
+          <button class="btn btn-sm" onclick="ctl({action:'bed',value:0})">关</button>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn btn-sm" onclick="gcode('M104 S200\nM140 S60')">预热 PLA (200/60)</button>
+      <button class="btn btn-sm" onclick="gcode('M104 S230\nM140 S70')">预热 PETG (230/70)</button>
+      <button class="btn btn-sm" onclick="gcode('M104 S220\nM140 S60')">预热 TPU (220/60)</button>
+    </div>
+    <canvas id="tchart" width="520" height="110"></canvas>
+  </div>
+
+  <!-- Motion & Leveling -->
+  <div class="card c6">
+    <h2><span>运动控制与调平</span>
+      <div class="row">
+        <span style="font-size:11px;color:var(--mut)">步进:</span>
+        <button class="btn btn-sm step-btn" onclick="setStep(0.1,this)">0.1</button>
+        <button class="btn btn-sm step-btn" onclick="setStep(1,this)">1</button>
+        <button class="btn btn-sm step-btn btn-p" onclick="setStep(10,this)">10</button>
+        <button class="btn btn-sm step-btn" onclick="setStep(50,this)">50</button>
+      </div>
+    </h2>
+    <div class="coords">
+      <div class="coord"><small>X</small><b id="cx">0.0</b></div>
+      <div class="coord"><small>Y</small><b id="cy">0.0</b></div>
+      <div class="coord"><small>Z</small><b id="cz">0.00</b></div>
+      <div class="coord"><small>E</small><b id="ce">0.0</b></div>
+    </div>
+    <div class="jog">
+      <button class="btn" onclick="gcode('G28')">回零 All</button>
+      <button class="btn" onclick="jog('Y',1)">Y+</button>
+      <button class="btn" onclick="gcode('G28 X Y')">回零 XY</button>
+      <button class="btn" onclick="jog('Z',1)">Z+</button>
+      <button class="btn" onclick="jog('X',-1)">X-</button>
+      <button class="btn" onclick="gcode('G28 Z')">回零 Z</button>
+      <button class="btn" onclick="jog('X',1)">X+</button>
+      <button class="btn" onclick="jog('Z',-1)">Z-</button>
+      <button class="btn" onclick="gcode('M84')">释放电机</button>
+      <button class="btn" onclick="jog('Y',-1)">Y-</button>
+      <button class="btn" onclick="jog('E',-1)">退料 E-</button>
+      <button class="btn" onclick="jog('E',1)">挤出 E+</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn btn-sm btn-p" onclick="gcode('G28\nG29')">CR-Touch 调平 (G29)</button>
+      <button class="btn btn-sm" id="btnAbl" onclick="toggleAbl()">热床网格: --</button>
+      <button class="btn btn-sm" onclick="gcode('M500')">保存 EEPROM</button>
+      <button class="btn btn-sm" onclick="gcode('M600')">换料 M600</button>
+      <button class="btn btn-sm btn-r" onclick="ctl({action:'quickstop'})">快停 M410</button>
+    </div>
+  </div>
+
+  <!-- Files & Upload -->
+  <div class="card c6">
+    <h2><span>文件管理与打印</span><span id="diskInfo" style="color:var(--mut);font-weight:500"></span></h2>
+    <div class="tabs">
+      <div class="tab act" id="tab-local" onclick="switchTab('local')">屏幕存储</div>
+      <div class="tab" id="tab-mcu" onclick="switchTab('mcu')">主板 TF 卡</div>
+      <div class="tab" id="tab-usb" onclick="switchTab('usb')">外接 U 盘</div>
+      <div class="tab" id="tab-fw" onclick="switchTab('fw')">MCU 固件 OTA</div>
+      <button class="btn btn-sm" style="margin-left:auto" onclick="refreshFiles(true)">刷新</button>
+    </div>
+    <div class="drop" id="dropZone" onclick="g('fileIn').click()">
+      <span id="dropTxt">点击或拖拽 .gcode 文件上传到屏幕存储</span>
+      <div id="upBar" class="bar" style="display:none;margin-top:8px"><i id="upProg" style="width:0%;background:var(--teal)"></i></div>
+    </div>
+    <input type="file" id="fileIn" style="display:none" onchange="uploadFiles(this.files)">
+    <div class="flist" id="fileList"></div>
+  </div>
+
+  <!-- Console & OrcaSlicer Tip -->
+  <div class="card c6">
+    <h2><span>G-code 控制台 & OrcaSlicer 对接</span></h2>
+    <div class="log" id="clog">就绪。可通过下方输入框向 Marlin 注入 G-code。</div>
+    <div class="row" style="margin-bottom:10px">
+      <input type="text" id="gcmd" placeholder="输入 G-code，如 G28 / M114 / M503 / M303 E0 S200 C5 U1" onkeydown="if(event.key==='Enter')sendInputGcode()">
+      <button class="btn btn-p" onclick="sendInputGcode()">发送</button>
+    </div>
+    <div class="tip">
+      <b>OrcaSlicer 一键直连打印</b>：打印机旁 <b>WiFi 图标</b> → 主机类型选 <code>OctoPrint</code> 或 <code>Octo/Klipper</code> → 主机名/IP 填 <code id="hostIp">192.168.7.2</code>（API Key 留空）→ 测试通过即可“发送并打印”！
+    </div>
+  </div>
+
+  <!-- USB WiFi (RTL8188CUS) -->
+  <div class="card c6">
+    <h2><span>USB WiFi 无线网络 (RTL8188CUS)</span><span class="badge" id="wifiBadge">--</span></h2>
+    <div class="kv"><span>当前状态 / IP</span><b id="wifiInfo" style="color:var(--teal)">未检测</b></div>
+    <div class="row" style="margin:8px 0">
+      <input type="text" id="wSsid" placeholder="WiFi 名称 (SSID, 仅 2.4GHz)">
+      <input type="password" id="wPsk" placeholder="WiFi 密码 (开放网络留空)" style="background:#0d1522;border:1px solid var(--bd);color:var(--txt);border-radius:6px;padding:6px 8px;font-size:13px;flex:1;min-width:130px">
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <button class="btn btn-p btn-sm" onclick="saveWifi(false)">保存 WiFi 配置</button>
+      <button class="btn btn-a btn-sm" onclick="saveWifi(true)">保存并切到 Host 模式</button>
+      <button class="btn btn-sm" onclick="scanWifi()">扫描附近 WiFi</button>
+      <button class="btn btn-sm" onclick="reconnectWifi()">重连</button>
+    </div>
+    <div id="wifiScanList" class="row" style="margin-bottom:8px"></div>
+    <div class="tip">
+      <b>无线使用步骤</b>：先在此保存 2.4G WiFi 账号密码 → 点击“保存并切到 Host 模式”（或在屏幕 USB 菜单切到 Host）→ 插入 RTL8188CUS 网卡即可自动连入局域网，屏幕首页将直接显示新 IP。<br>
+      也可直接在 SD 卡 FAT32 分区放置 <code>wifi.txt</code>（两行 <code>SSID=...</code> 和 <code>PSK=...</code>）开机自动导入。
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const g=id=>document.getElementById(id);
+let curStep=10, curTab='local', lastSt={}, hist=[];
+const ST_NAMES=['READY','OPENING','SELECTED','PRINTING','PAUSED','FINISHING','BUSY','ERROR','OFFLINE'];
+const ST_COLS=['#22c55e','#f59e0b','#38bdf8','#14b8a6','#eab308','#34d399','#f59e0b','#ef4444','#64748b'];
+
+function toast(m){const t=g('toast');t.textContent=m;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',2600);}
+function addLog(s){const el=g('clog');el.textContent+='\n'+new Date().toLocaleTimeString()+' > '+s;el.scrollTop=el.scrollHeight;}
+function fmtTime(s){s=Math.max(0,s|0);const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),r=s%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`:`${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`;}
+function fmtSz(b){return b>=1048576?(b/1048576).toFixed(1)+' MB':b>=1024?Math.round(b/1024)+' KB':b+' B';}
+
+async function ctl(obj){
+  try{
+    const r=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});
+    const j=await r.json().catch(()=>({}));
+    toast(j.msg||'指令已发送');
+    if(obj.cmd)addLog(obj.cmd); else addLog(JSON.stringify(obj));
+  }catch(e){toast('请求失败: '+e);}
+}
+function gcode(c){ctl({action:'gcode',cmd:c});}
+function sendInputGcode(){const el=g('gcmd'),v=el.value.trim();if(!v)return;gcode(v);el.value='';}
+function setStep(v,btn){curStep=v;document.querySelectorAll('.step-btn').forEach(b=>b.classList.remove('btn-p'));btn.classList.add('btn-p');}
+function jog(ax,dir){
+  const d=(dir*curStep).toFixed(ax==='Z'?2:1);
+  const f=ax==='Z'?600:ax==='E'?240:3600;
+  gcode(`G91\n${ax==='E'?'G1':'G0'} ${ax}${d} F${f}\nG90`);
+}
+function pauseResume(){
+  if(lastSt.state===3)ctl({action:'pause'});
+  else if(lastSt.state===4||lastSt.state===2)ctl({action:'resume'});
+}
+function cancelJob(){if(confirm('确定取消当前打印任务吗？'))ctl({action:'cancel'});}
+function estop(){if(confirm('确定触发 EMERGENCY STOP（立即停机，需重启主板）？'))ctl({action:'estop'});}
+function toggleAbl(){
+  if(!(lastSt.flags&16)){toast('请先运行 G29 生成调平网格');return;}
+  ctl({action:'leveling',enable:(lastSt.flags&8)?0:1});
+}
+
+function drawChart(){
+  const cv=g('tchart'),ctx=cv.getContext('2d'),W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle='#1e293b';ctx.lineWidth=1;
+  for(let t=50;t<=250;t+=50){const y=H-(t/270)*H;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  if(hist.length<2)return;
+  const plot=(fn,col,dash)=>{
+    ctx.strokeStyle=col;ctx.lineWidth=dash?1:2;ctx.setLineDash(dash?[4,4]:[]);
+    ctx.beginPath();
+    hist.forEach((p,i)=>{const x=i/(Math.max(hist.length-1,1))*W,y=H-Math.min(270,Math.max(0,fn(p)))/270*H;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+    ctx.stroke();ctx.setLineDash([]);
+  };
+  plot(p=>p.nt,'#f97316',1);plot(p=>p.bt,'#38bdf8',1);
+  plot(p=>p.n,'#f97316',0);plot(p=>p.b,'#38bdf8',0);
+}
+
+async function poll(){
+  try{
+    const r=await fetch('/api/status');const s=await r.json();lastSt=s;
+    const st=s.state<=8?s.state:8;
+    const ota=(s.flags2&32)!==0;
+    g('sdot').style.background=ota?'#38bdf8':ST_COLS[st];
+    g('stxt').textContent=ota?`OTA ${s.percent}%`:ST_NAMES[st];
+    g('bxyz').className='badge '+(((s.flags&7)===7)?'on':'');
+    g('babl').className='badge '+((s.flags&8)?'on':'');
+    g('busb').textContent='USB: '+(s.usb_mode||'--');
+    if(s.wifi_ip){
+      g('bwifi').style.display='inline-block';g('bwifi').className='badge on';g('bwifi').textContent='WiFi: '+s.wifi_ip;
+      g('hostIp').textContent=s.wifi_ip;
+    }else if(s.wifi_state&&s.wifi_state!=='NO_DEVICE'){
+      g('bwifi').style.display='inline-block';g('bwifi').className='badge warn';g('bwifi').textContent='WiFi: '+s.wifi_state;
+    }else{
+      g('bwifi').style.display='none';
+    }
+    g('wifiBadge').textContent=s.wifi_state||'NO_DEVICE';
+    g('wifiBadge').className='badge '+(s.wifi_state==='CONNECTED'?'on':s.wifi_state==='CONNECTING'||s.wifi_state==='DHCP'?'warn':'');
+    g('wifiInfo').textContent=s.wifi_ip?`${s.wifi_ssid||''} (${s.wifi_ip})`:(s.wifi_state==='NO_DEVICE'?'未插无线网卡（需切 Host 模式）':(s.wifi_ssid?`${s.wifi_ssid} - ${s.wifi_state}`:s.wifi_state));
+    if(s.wifi_ssid&&!g('wSsid').value&&document.activeElement!==g('wSsid'))g('wSsid').value=s.wifi_ssid;
+    g('bmem').textContent=`RAM ${s.mem_free_mb}M`;
+    g('diskInfo').textContent=`可用 ${s.disk_free_mb}/${s.disk_total_mb} MB`;
+
+    g('nozVal').textContent=st===8?'--.- °C':s.nozzle.toFixed(1)+' °C';
+    g('nozTgt').textContent='/ '+s.nozzle_target+'°C';
+    g('nozBar').style.width=Math.min(100,s.nozzle/260*100)+'%';
+    g('bedVal').textContent=st===8?'--.- °C':s.bed.toFixed(1)+' °C';
+    g('bedTgt').textContent='/ '+s.bed_target+'°C';
+    g('bedBar').style.width=Math.min(100,s.bed/110*100)+'%';
+
+    if(st!==8){hist.push({n:s.nozzle,nt:s.nozzle_target,b:s.bed,bt:s.bed_target});if(hist.length>120)hist.shift();drawChart();}
+
+    g('cx').textContent=s.x.toFixed(1);g('cy').textContent=s.y.toFixed(1);
+    g('cz').textContent=s.z.toFixed(2);g('ce').textContent=s.e.toFixed(1);
+
+    const fp=Math.round(s.fan*100/255);
+    g('vFan').textContent=fp+'%';if(document.activeElement!==g('rFan'))g('rFan').value=fp;
+    g('vSpd').textContent=s.feedrate+'%';if(document.activeElement!==g('rSpd'))g('rSpd').value=s.feedrate;
+    g('vFlw').textContent=s.flowrate+'%';if(document.activeElement!==g('rFlw'))g('rFlw').value=s.flowrate;
+    g('vZoff').textContent=(s.z_offset>=0?'+':'')+s.z_offset.toFixed(2)+' mm';
+    g('btnAbl').textContent='热床网格: '+((s.flags&8)?'开':(s.flags&16)?'关':'无');
+
+    const active=(st>=1&&st<=5);
+    const fn=(s.flags2&2)?('[MCU TF] '+(s.local_opened||'SD')):s.opened?s.opened:'空闲待机';
+    g('jobFile').textContent=active?(s.flags2&4?'[断联重连中] ':'')+fn:'空闲待机';
+    g('jobPct').textContent=(active||ota)?s.percent+'%':'0%';
+    g('jobBar').style.width=(active||ota)?s.percent+'%':'0%';
+    g('jobTime').textContent=fmtTime(s.elapsed_s);
+    g('btnPR').textContent=st===3?'暂停':st===4?'继续':st===2?'开始':'暂停';
+    g('btnConfirm').style.display=(s.flags&32)?'inline-block':'none';
+
+    if(s.plr&&s.plr.valid&&!active){
+      g('plrBox').style.display='flex';
+      g('plrInfo').textContent=`${s.plr.file} (Z=${s.plr.z.toFixed(2)} mm, ${s.plr.percent}%)`;
+    }else g('plrBox').style.display='none';
+  }catch(e){
+    g('sdot').style.background='#ef4444';g('stxt').textContent='DISCONNECTED';
+  }
+}
+
+function switchTab(t){
+  curTab=t;
+  ['local','mcu','usb','fw'].forEach(k=>g('tab-'+k).classList.toggle('act',k===t));
+  g('dropZone').style.display=(t==='local'||t==='fw')?'block':'none';
+  g('dropTxt').textContent=t==='fw'?'点击或拖拽 STM32F401 .bin 固件上传到屏幕（支持一键 OTA 刷主板）':'点击或拖拽 .gcode 文件上传到屏幕存储';
+  g('fileIn').accept=t==='fw'?'.bin':'.gcode';
+  refreshFiles(t==='mcu');
+}
+
+async function refreshFiles(triggerScan){
+  if(triggerScan&&curTab==='mcu'){
+    await ctl({action:'sd_list'});
+    setTimeout(()=>refreshFiles(false),700);
+  }
+  const r=await fetch('/api/files/all');const d=await r.json();
+  const list=g('fileList');list.innerHTML='';
+  const arr=curTab==='local'?d.local:curTab==='mcu'?d.mcu:curTab==='usb'?d.usb:d.firmware;
+  if(!arr||!arr.length){
+    list.innerHTML=`<div style="color:var(--mut);text-align:center;padding:18px;font-size:13px">${curTab==='mcu'&&d.mcu_scanning?'正在读取主板 TF 卡...':'暂无文件'}</div>`;
+    return;
+  }
+  arr.forEach(f=>{
+    const div=document.createElement('div');div.className='fitem';
+    const spFn=document.createElement('span');spFn.className='fn';spFn.title=f.name;spFn.textContent=f.name;
+    const spSz=document.createElement('span');spSz.className='sz';spSz.textContent=f.size?fmtSz(f.size):'';
+    const row=document.createElement('div');row.className='row';
+    const mkBtn=(txt,cls,fn)=>{const b=document.createElement('button');b.className='btn btn-sm '+cls;b.textContent=txt;b.onclick=fn;row.appendChild(b);};
+    if(curTab==='local'){
+      mkBtn('打印','btn-p',()=>startFile('start',f.name));
+      const a=document.createElement('a');a.className='btn btn-sm';a.style.textDecoration='none';
+      a.href='/api/files/download?name='+encodeURIComponent(f.name);a.textContent='下载';row.appendChild(a);
+      mkBtn('删','btn-r',()=>delFile(f.name));
+    }else if(curTab==='mcu'){
+      mkBtn('打印','btn-p',()=>startFile('start_local',f.dos||f.name));
+    }else if(curTab==='usb'){
+      mkBtn('打印','btn-p',()=>startFile('start_usb',f.name));
+    }else{
+      mkBtn('刷入主板','btn-a',()=>flashFw(f.name));
+    }
+    div.append(spFn,spSz,row);
+    list.appendChild(div);
+  });
+}
+
+function startFile(act,name){if(confirm('开始打印 '+name+' ?'))ctl({action:act,file:name});}
+function flashFw(name){if(confirm('将 '+name+' 写入主板 TF 卡并自动重启刷写固件？'))ctl({action:'flash_mcu',file:name});}
+async function delFile(name){
+  if(!confirm('确定删除 '+name+' ?'))return;
+  await fetch('/api/files/local/'+encodeURIComponent(name),{method:'DELETE'});
+  toast('已删除 '+name);refreshFiles(false);
+}
+
+function uploadFiles(files){
+  if(!files||!files.length)return;
+  const f=files[0], fd=new FormData();
+  fd.append('file',f,f.name);
+  const url=curTab==='fw'?'/api/firmware/upload':'/api/files/local';
+  const xhr=new XMLHttpRequest();
+  g('upBar').style.display='block';g('upProg').style.width='0%';
+  xhr.upload.onprogress=e=>{if(e.lengthComputable)g('upProg').style.width=Math.round(e.loaded*100/e.total)+'%';};
+  xhr.onload=()=>{
+    g('upBar').style.display='none';g('fileIn').value='';
+    if(xhr.status>=200&&xhr.status<300){toast('上传成功: '+f.name);refreshFiles(false);}
+    else toast('上传失败 ('+xhr.status+'): '+xhr.responseText);
+  };
+  xhr.onerror=()=>{g('upBar').style.display='none';toast('网络错误');};
+  xhr.open('POST',url);xhr.send(fd);
+}
+
+const dz=g('dropZone');
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('over');};
+dz.ondragleave=()=>dz.classList.remove('over');
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');uploadFiles(e.dataTransfer.files);};
+
+async function saveWifi(swHost){
+  const ssid=g('wSsid').value.trim(), psk=g('wPsk').value;
+  if(!ssid){toast('请先填写 WiFi 名称 (SSID)');return;}
+  if(swHost&&!confirm('保存 WiFi 配置并在 1 秒后切换到 USB Host 模式？（当前 USB NCM 连接会断开，请插上无线网卡后通过路由器 IP 访问）'))return;
+  try{
+    const r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,psk,switch_host:swHost})});
+    const j=await r.json().catch(()=>({}));
+    toast(j.msg||j.error||'已保存');
+  }catch(e){toast('保存失败: '+e);}
+}
+async function reconnectWifi(){
+  await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reconnect'})});
+  toast('正在重连 WiFi...');
+}
+async function scanWifi(){
+  toast('正在扫描附近 2.4G WiFi...');
+  try{
+    const r=await fetch('/api/wifi/scan');const j=await r.json();
+    const box=g('wifiScanList');box.innerHTML='';
+    if(!j.networks||!j.networks.length){toast(j.msg||'未扫描到热点');return;}
+    j.networks.forEach(n=>{
+      const b=document.createElement('button');b.className='btn btn-sm';
+      b.textContent=`${n.ssid} (${n.rssi}dBm${n.secure?' 🔒':''})`;
+      b.onclick=()=>{g('wSsid').value=n.ssid;g('wPsk').focus();};
+      box.appendChild(b);
+    });
+    toast(`扫描到 ${j.networks.length} 个 WiFi 热点`);
+  }catch(e){toast('扫描失败: '+e);}
+}
+
+g('hostIp').textContent=location.host||'192.168.7.2';
+poll();refreshFiles(false);
+setInterval(poll,1000);
+</script>
+</body>
+</html>
