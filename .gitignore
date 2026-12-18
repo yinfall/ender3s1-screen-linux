@@ -1,6 +1,9 @@
-# Build directories and huge sources
+# Build directories and downloaded upstream sources
 u-boot/
 build/
+
+/output/*
+!/output/boot.cmd
 
 # Archives and large temporary outputs
 *.zip

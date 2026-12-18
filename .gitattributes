@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.cmd text eol=lf
+*.patch text eol=lf
+Makefile text eol=lf
