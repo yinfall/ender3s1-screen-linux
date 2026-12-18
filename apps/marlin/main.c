@@ -1535,7 +1535,7 @@ static void handle_input(int delta, uint8_t buttons) {
         if (delta) g_print_sel = (g_print_sel + delta + 128 * PRINT_BTNS) % PRINT_BTNS;
         if (clicked) {
             if (g_print_sel == 0) {
-                if ((g_tel.flags & FLAG_WAIT_USER) && g_tel.state != PAUSED) {
+                if (g_tel.flags & FLAG_WAIT_USER) {
                     send_action_none(ACT_USER_CONFIRM);
                     show_toast("Confirmed continue");
                 } else if (g_tel.state == PRINTING) {
@@ -1944,13 +1944,15 @@ static void render(void) {
 
         if (g_tel.flags2 & FLAG2_LINK_PAUSED)
             snprintf(buf, sizeof buf, "Link paused - reconnecting...");
+        else if (g_tel.flags & FLAG_WAIT_USER)
+            snprintf(buf, sizeof buf, "Waiting user - Click Continue");
         else
             snprintf(buf, sizeof buf, "Spd %u%%  |  Flw %u%%  |  Z %+.2f",
                      (unsigned)g_tel.feedrate, (unsigned)g_tel.flowrate, g_tel.z_offset / 100.0);
         ui_set_text(w_print_meta, buf);
 
         const char *b0 = (g_tel.flags2 & FLAG2_LINK_PAUSED) ? LV_SYMBOL_REFRESH " Sync..." :
-                         ((g_tel.flags & FLAG_WAIT_USER) && g_tel.state != PAUSED) ? LV_SYMBOL_OK " Continue" :
+                         (g_tel.flags & FLAG_WAIT_USER) ? LV_SYMBOL_OK " Continue" :
                          g_tel.state == PRINTING ? LV_SYMBOL_PAUSE " Pause" :
                          g_tel.state == SELECTED ? LV_SYMBOL_PLAY " Start" :
                          g_tel.state == PAUSED   ? LV_SYMBOL_PLAY " Resume" : "...";

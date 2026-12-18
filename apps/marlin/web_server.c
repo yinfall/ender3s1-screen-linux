@@ -905,7 +905,9 @@ static void handle_control(int fd, const char *body) {
     if (!strcmp(act, "pause")) {
         g_bridge.send_action(W_ACT_PAUSE, NULL, 0);
     } else if (!strcmp(act, "resume")) {
-        g_bridge.send_action(W_ACT_RESUME, NULL, 0);
+        WebSnapshot st;
+        g_bridge.get_snapshot(&st);
+        g_bridge.send_action((st.flags & 0x20) ? W_ACT_USER_CONFIRM : W_ACT_RESUME, NULL, 0);
     } else if (!strcmp(act, "cancel")) {
         g_bridge.send_action(W_ACT_CANCEL, NULL, 0);
     } else if (!strcmp(act, "confirm")) {
@@ -1094,11 +1096,13 @@ static void handle_octo_job_post(int fd, const char *body) {
         g_bridge.send_action(W_ACT_RESUME, NULL, 0);
     } else if (!strcmp(cmd, "pause")) {
         if (!strcmp(sub, "resume")) {
-            g_bridge.send_action(W_ACT_RESUME, NULL, 0);
+            WebSnapshot st;
+            g_bridge.get_snapshot(&st);
+            g_bridge.send_action((st.flags & 0x20) ? W_ACT_USER_CONFIRM : W_ACT_RESUME, NULL, 0);
         } else if (!strcmp(sub, "toggle")) {
             WebSnapshot st;
             g_bridge.get_snapshot(&st);
-            g_bridge.send_action(st.state == W_PAUSED ? W_ACT_RESUME : W_ACT_PAUSE, NULL, 0);
+            g_bridge.send_action((st.flags & 0x20) ? W_ACT_USER_CONFIRM : (st.state == W_PAUSED ? W_ACT_RESUME : W_ACT_PAUSE), NULL, 0);
         } else {
             g_bridge.send_action(W_ACT_PAUSE, NULL, 0);
         }
@@ -1896,7 +1900,9 @@ static void handle_client(int fd) {
             g_bridge.send_action(W_ACT_PAUSE, NULL, 0);
             send_json(fd, 200, "OK", "{\"result\":\"ok\"}");
         } else if (!strcmp(path, "/printer/print/resume")) {
-            g_bridge.send_action(W_ACT_RESUME, NULL, 0);
+            WebSnapshot st;
+            g_bridge.get_snapshot(&st);
+            g_bridge.send_action((st.flags & 0x20) ? W_ACT_USER_CONFIRM : W_ACT_RESUME, NULL, 0);
             send_json(fd, 200, "OK", "{\"result\":\"ok\"}");
         } else if (!strcmp(path, "/printer/print/cancel")) {
             g_bridge.send_action(W_ACT_CANCEL, NULL, 0);
