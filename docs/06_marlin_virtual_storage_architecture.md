@@ -25,7 +25,7 @@ graph TB
         Init["/init -> /etc/init.d/rcS\n挂载 /boot(FAT32) & /mnt/cache(ext4)"]
         USBM["usbmode\nNCM/Serial/Disk/Host + 12M/480M 速率"]
         WIFIM["wifimgr\nwpa_supplicant + udhcpc + 24s 网关保活"]
-        VS["apps/virtual-storage\n独占 /dev/ttyS0 (UART2 500kbaud)"]
+        VS["apps/virtual-storage\n独占 /dev/ttyS0 (UART2 250kbaud)"]
         UI["apps/marlin (marlin-ui)\nLVGL 9.2 竖屏 + HTTP/OctoPrint/Moonraker"]
         Cache["/mnt/cache/\nGCODE/ · FIRMWARE/ · *.cfg · plr.state"]
     end
@@ -38,7 +38,7 @@ graph TB
     end
 
     VS <-->|"Unix Seqpacket Socketpair"| UI
-    VS <-->|"500000 8N1 · 7E/7D 帧 + CRC16"| Client
+    VS <-->|"250000 8N1 · 7E/7D 帧 + CRC16"| Client
     UI --> Cache
     VS --> Cache
     Enc --> Client
@@ -58,10 +58,14 @@ graph TB
 
 ## 3. `VS01` 串口协议与打印存储模型
 
-### 3.1 帧格式
-- 物理层：UART2（屏幕 `PE7`/`PE8` ↔ 主板 `PA2`/`PA3`，原厂 10-Pin 排线直连），**500,000 bps, 8N1**。
+### 3.1 帧格式与精确波特率
+- 物理层：UART2（屏幕 `PE7`/`PE8` ↔ 主板 `PA2`/`PA3`，原厂 10-Pin 排线直连），**250,000 bps, 8N1**（屏幕端经 Linux `TCSETS2`/`BOTHER` 配置）。
+  - **为什么用 250,000 bps 而非 500,000 bps？** 全志 F1C100s 16550A 串口基频为 `6,250,000 Hz`（仅整数分频）：`500,000` 会取整为分频 `13`（实际 `480,769 bps`，误差 **-3.85%**，采样余量仅 ~13%）；而 `250,000` 恰好整除 `25`（**0.00% 误差**），STM32F401 小数分频 `42M / (16 × 10.5)` 同样 **0.00% 误差**，采样余量扩大近 4 倍。
 - 封装：首尾 `0x7E` 定界，`0x7E`/`0x7D` 按 `0x7D + (byte ^ 0x20)` 转义；小端序：`ver(0x01) + op + session(u32) + seq(u32) + offset(u32) + payload(0..512B) + crc16(CCITT 0x1021, init 0xFFFF)`。
 - 仅允许 1 个在途请求；客户端维护 4096 B 预读缓存，超时 200 ms 重试（最多 3 次）。
+- **停机原因透传（`FaultMsg = 0xE1`）与链路统计**：
+  - 主板触发 `Marlin::kill()`（如 `Probing Failed` / `Homing Failed` / `Heating Failed`）时，在 `cli()` 关中断前通过 `card.virtualNotifyKill()` 同步发送 2 遍 `0xE1` 紧急帧；屏幕收到后立即在离线界面红框高亮显示真实报错原因，并永久追加落盘至 `/mnt/cache/marlin_fault.log`。
+  - `virtual-storage` 实时统计 UART2 `rx_frames` / `rx_retries` / `rx_crc_err` / `session_resets` 写入 `/tmp/vs_stats`，并通过 Web `GET /api/status` 的 `uart` 与 `fault` 字段实时暴露。
 
 ### 3.2 三种打印介质的统一抽象
 | 介质 | 实际存储位置 | 文件浏览 | 打印执行路径 |
@@ -111,7 +115,7 @@ python buildroot/tests/virtual-storage/build_s1.py
 ```
 
 脚本会自动校验并拉取上游 Creality Ender-3 S1 STM32F4 示例配置，注入以下实测验证的高速稳定参数，并输出 `.pio/s1-virtual-storage/s1-f401-integration.bin`（RAM ~47.0%，Flash ~77.5%）：
-- **通信与编码器**：`VIRTUAL_STORAGE`（USART2 @ 500000 bps，`RX_BUFFER_SIZE 2048`）、`VIRTUAL_STORAGE_ENCODER`（4 脉冲/格），关闭冲突的 Jyers DWIN / LCD 排序。
+- **通信与编码器**：`VIRTUAL_STORAGE`（USART2 @ 250000 bps，`RX_BUFFER_SIZE 2048`，含 `kill()` 停机原因透传）、`VIRTUAL_STORAGE_ENCODER`（4 脉冲/格），关闭冲突的 Jyers DWIN / LCD 排序。
 - **稳定版高速运动栈**（选用正式版 `INPUT_SHAPING_X/Y`，避开实验性 `FT_MOTION` 逐层改频切变 Bug）：
   - `INPUT_SHAPING_X` / `INPUT_SHAPING_Y`（`M593`，默认 `X=45.0 Hz` / `Y=35.0 Hz`，`SHAPING_MIN_FREQ 20.0`，`SHAPING_MAX_STEPRATE 24000`）
   - `SMOOTH_LIN_ADVANCE`（自动启用 `INPUT_SHAPING_E_SYNC`，与整形同步）

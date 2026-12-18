@@ -276,7 +276,8 @@ static lv_obj_t *w_coord_lbl, *w_fan_lbl;
 static lv_obj_t *w_hint;
 
 // Content layers
-static lv_obj_t *w_offline_layer, *w_offline_msg;
+static lv_obj_t *w_offline_layer, *w_offline_card, *w_offline_ico, *w_offline_ttl, *w_offline_msg;
+static char g_last_fault[104];
 static lv_obj_t *w_dash_layer;
 static lv_obj_t *w_tiles[DASH_TILES], *w_tile_ico[DASH_TILES], *w_tile_lbl[DASH_TILES], *w_tile_sub[DASH_TILES];
 static lv_obj_t *w_wait_banner, *w_wait_lbl;
@@ -1659,19 +1660,19 @@ static void layout(void) {
 
     // 4a. Offline Layer (y=119..453)
     w_offline_layer = make_box(scr, 0, 119, UI_W, 334, 0x0B111A, 0);
-    lv_obj_t *off_card = make_box(w_offline_layer, 16, 76, 240, 160, 0x141E2E, 10);
-    lv_obj_set_style_border_color(off_card, lv_color_hex(0x334155), 0);
-    lv_obj_set_style_border_width(off_card, 1, 0);
-    lv_obj_t *off_ico = make_lbl(off_card, 0, 22, 240, &lv_font_montserrat_24, 0x56DFBB);
-    lv_obj_set_style_text_align(off_ico, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(off_ico, LV_SYMBOL_USB);
-    lv_obj_t *off_ttl = make_lbl(off_card, 12, 62, 216, &lv_font_montserrat_16, 0xF8FAFC);
-    lv_obj_set_style_text_align(off_ttl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(off_ttl, "MARLIN SCREEN");
-    w_offline_msg = make_lbl(off_card, 12, 94, 216, &lv_font_montserrat_14, 0x94A3B8);
+    w_offline_card = make_box(w_offline_layer, 16, 68, 240, 180, 0x141E2E, 10);
+    lv_obj_set_style_border_color(w_offline_card, lv_color_hex(0x334155), 0);
+    lv_obj_set_style_border_width(w_offline_card, 2, 0);
+    w_offline_ico = make_lbl(w_offline_card, 0, 18, 240, &lv_font_montserrat_24, 0x56DFBB);
+    lv_obj_set_style_text_align(w_offline_ico, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(w_offline_ico, LV_SYMBOL_USB);
+    w_offline_ttl = make_lbl(w_offline_card, 12, 54, 216, &lv_font_montserrat_16, 0xF8FAFC);
+    lv_obj_set_style_text_align(w_offline_ttl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(w_offline_ttl, "MARLIN SCREEN");
+    w_offline_msg = make_lbl(w_offline_card, 12, 84, 216, &lv_font_montserrat_14, 0x94A3B8);
     lv_obj_set_style_text_align(w_offline_msg, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(w_offline_msg, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(w_offline_msg, "Waiting for Marlin link\non UART2 (500000 8N1)");
+    lv_label_set_text(w_offline_msg, "Waiting for Marlin link\non UART2 (250000 8N1)");
 
     // 4b. Dashboard Layer (y=119..453, 8 tiles in 2x4 grid)
     w_dash_layer = make_box(scr, 0, 119, UI_W, 334, 0x0B111A, 0);
@@ -1860,7 +1861,31 @@ static void render(void) {
     ui_set_hidden(w_confirm_layer, !show_confirm);
 
     if (show_offline) {
-        ui_set_text(w_hint, "UART2 500000 8N1  |  Waiting for printer");
+        char fbuf[104];
+        if (read_sysfs_line("/tmp/marlin_fault.last", fbuf, sizeof fbuf) > 0 && fbuf[0]) {
+            snprintf(g_last_fault, sizeof g_last_fault, "%s", fbuf);
+        }
+        if (g_last_fault[0]) {
+            char msg[160];
+            snprintf(msg, sizeof msg, "%.96s\n\nPower cycle printer", g_last_fault);
+            ui_set_bd(w_offline_card, 0xEF4444);
+            ui_set_text(w_offline_ico, LV_SYMBOL_WARNING);
+            ui_set_tc(w_offline_ico, 0xEF4444);
+            ui_set_text(w_offline_ttl, "PRINTER HALTED");
+            ui_set_tc(w_offline_ttl, 0xFCA5A5);
+            ui_set_text(w_offline_msg, msg);
+            ui_set_tc(w_offline_msg, 0xFEE2E2);
+            ui_set_text(w_hint, "MCU HALTED  |  Logged to marlin_fault.log");
+        } else {
+            ui_set_bd(w_offline_card, 0x334155);
+            ui_set_text(w_offline_ico, LV_SYMBOL_USB);
+            ui_set_tc(w_offline_ico, 0x56DFBB);
+            ui_set_text(w_offline_ttl, "MARLIN SCREEN");
+            ui_set_tc(w_offline_ttl, 0xF8FAFC);
+            ui_set_text(w_offline_msg, "Waiting for Marlin link\non UART2 (250000 8N1)");
+            ui_set_tc(w_offline_msg, 0x94A3B8);
+            ui_set_text(w_hint, "UART2 250000 8N1  |  Waiting for printer");
+        }
         return;
     }
 
@@ -2200,6 +2225,8 @@ int main(int argc, char **argv) {
                 memcpy(g_session, msg, 4);
                 g_confirm = CONFIRM_NONE;
                 g_editing = 0;
+                g_last_fault[0] = 0;
+                unlink("/tmp/marlin_fault.last");
             }
             memcpy(g_opened, msg + 4 + EVENT_PAYLOAD_BYTES, sizeof g_opened);
             g_opened[sizeof g_opened - 1] = 0;

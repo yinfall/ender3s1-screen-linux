@@ -773,8 +773,38 @@ static void handle_status(int fd) {
     sb_puts(&s, ",\"plr\":{\"valid\":");
     sb_puts(&s, st.plr_valid ? "true" : "false");
     sb_puts(&s, ",\"file\":"); sb_jstr(&s, st.plr_file);
-    sb_printf(&s, ",\"z\":%.2f,\"pos\":%u,\"size\":%u,\"percent\":%u}}",
+    sb_printf(&s, ",\"z\":%.2f,\"pos\":%u,\"size\":%u,\"percent\":%u}",
               st.plr_z_cmm / 100.0, (unsigned)st.plr_pos, (unsigned)st.plr_size, plr_pct);
+    char fault_msg[104] = {0};
+    {
+        FILE *ff = fopen("/tmp/marlin_fault.last", "r");
+        if (ff) {
+            if (fgets(fault_msg, sizeof fault_msg, ff)) {
+                char *nl = strpbrk(fault_msg, "\r\n");
+                if (nl) *nl = 0;
+            }
+            fclose(ff);
+        }
+    }
+    unsigned u_baud = 250000;
+    unsigned long long u_frames = 0, u_retries = 0, u_crc = 0, u_resets = 0;
+    {
+        FILE *sf = fopen("/tmp/vs_stats", "r");
+        if (sf) {
+            char line[96];
+            while (fgets(line, sizeof line, sf)) {
+                if (!strncmp(line, "baud=", 5)) u_baud = (unsigned)strtoul(line + 5, NULL, 10);
+                else if (!strncmp(line, "rx_frames=", 10)) u_frames = strtoull(line + 10, NULL, 10);
+                else if (!strncmp(line, "rx_retries=", 11)) u_retries = strtoull(line + 11, NULL, 10);
+                else if (!strncmp(line, "rx_crc_err=", 11)) u_crc = strtoull(line + 11, NULL, 10);
+                else if (!strncmp(line, "session_resets=", 15)) u_resets = strtoull(line + 15, NULL, 10);
+            }
+            fclose(sf);
+        }
+    }
+    sb_puts(&s, ",\"fault\":"); sb_jstr(&s, fault_msg);
+    sb_printf(&s, ",\"uart\":{\"baud\":%u,\"rx_frames\":%llu,\"rx_retries\":%llu,\"rx_crc_err\":%llu,\"session_resets\":%llu}}",
+              u_baud, u_frames, u_retries, u_crc, u_resets);
     send_sb(fd, 200, "OK", &s);
     sb_free(&s);
 }

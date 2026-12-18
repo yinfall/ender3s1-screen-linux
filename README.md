@@ -1,6 +1,6 @@
 # Ender-3 S1 F1C100s Marlin Screen
 
-将 **Creality Ender-3 S1 原厂 4.3 寸旋钮屏（全志 F1C100s，32 MB DDR1）** 改造为运行 **Mainline Linux 6.6.75 + LVGL 9.2.2 + Web/OctoPrint/Moonraker 无线打印控制台** 的智能屏，并通过原厂 10-Pin 排线（UART2 500,000 bps `VS01` 协议）与主板 **Marlin 2.1.3** 无缝联动。
+将 **Creality Ender-3 S1 原厂 4.3 寸旋钮屏（全志 F1C100s，32 MB DDR1）** 改造为运行 **Mainline Linux 6.6.75 + LVGL 9.2.2 + Web/OctoPrint/Moonraker 无线打印控制台** 的智能屏，并通过原厂 10-Pin 排线（UART2 250,000 bps `VS01` 协议，双端 0.00% 精确波特率）与主板 **Marlin 2.1.3** 无缝联动。
 
 > **双仓库架构说明**：本仓库负责屏幕端 Linux 系统、UI、Web 服务、USB OTG/WiFi 与切片配置归档；配套主板固件维护在独立 Fork 仓库中以保持对上游 Marlin 的 `rebase` 能力。
 > - **屏幕端（本仓库）**：[`yinfall/ender3s1-screen-linux`](https://github.com/yinfall/ender3s1-screen-linux) — 分支 `marlin-virtual-storage`（基于 `main`）
@@ -29,7 +29,7 @@ flowchart LR
     Slicer["OrcaSlicer / 浏览器"] -->|"WiFi (12M FS, ~580 KB/s)\n或 USB NCM (192.168.7.2)"| Web["marlin-ui Web/HTTP\n(OctoPrint + Moonraker API)"]
     Web <--> VS["virtual-storage\n(Unix Socketpair)"]
     LVGL["LVGL 9.2 竖屏 UI\n(/dev/fb0)"] <--> VS
-    VS <-->|"10-Pin 原厂排线\nUART2 500000 8N1 (VS01)"| MCU["Ender-3 S1 主板\nSTM32F401 Marlin 2.1.3"]
+    VS <-->|"10-Pin 原厂排线\nUART2 250000 8N1 (VS01)"| MCU["Ender-3 S1 主板\nSTM32F401 Marlin 2.1.3"]
     MCU <--> Enc["原厂旋钮编码器\n(EXP3 PB15/PB12/PB14)"]
     MCU <--> SD["主板 TF 卡\n(本地打印 & MCU OTA)"]
 ```

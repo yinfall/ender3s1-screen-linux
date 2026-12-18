@@ -8,9 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
-#include <termios.h>
+#include <asm/termbits.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -18,8 +19,8 @@
 #include <sys/wait.h>
 #include <signal.h>
 
-enum { READY = 1, HELLO, PING, LIST = 0x41, OPEN, READ, CLOSE, ERROR = 0x7f, CONTROL = 0x81, EVENT = 0xc1 };
-enum { HEADER = 14, BLOCK = 512, FLAG = 0x7e, ESC = 0x7d };
+enum { READY = 1, HELLO, PING, LIST = 0x41, OPEN, READ, CLOSE, ERROR = 0x7f, CONTROL = 0x81, EVENT = 0xc1, FAULT_MSG = 0xe1 };
+enum { HEADER = 14, BLOCK = 512, FLAG = 0x7e, ESC = 0x7d, VS_BAUD = 250000 };
 static int ui = -1;
 static pid_t ui_pid;
 static int port, root, file = -1;
@@ -30,6 +31,9 @@ static uint8_t reply[HEADER + BLOCK + 2];
 static size_t reply_size;
 static DIR *listing;
 static uint32_t cursor;
+static uint64_t stat_rx_frames, stat_rx_retries, stat_rx_crc_err, stat_session_resets;
+static int64_t stat_last_flush;
+static int stat_dirty;
 
 static uint32_t get32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -251,13 +255,103 @@ static int64_t now_ms(void) {
 
 static int64_t deadline;
 
+static void write_stats(int64_t now, int force) {
+    if (!force && (!stat_dirty || now - stat_last_flush < 5000)) return;
+    int fd = open("/tmp/vs_stats.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    char buf[192];
+    int n = snprintf(buf, sizeof buf,
+        "baud=%d\nrx_frames=%llu\nrx_retries=%llu\nrx_crc_err=%llu\nsession_resets=%llu\n",
+        (int)VS_BAUD,
+        (unsigned long long)stat_rx_frames,
+        (unsigned long long)stat_rx_retries,
+        (unsigned long long)stat_rx_crc_err,
+        (unsigned long long)stat_session_resets);
+    if (n > 0 && write(fd, buf, (size_t)n) == (ssize_t)n) {
+        close(fd);
+        rename("/tmp/vs_stats.tmp", "/tmp/vs_stats");
+    } else {
+        close(fd);
+        unlink("/tmp/vs_stats.tmp");
+    }
+    stat_last_flush = now;
+    stat_dirty = 0;
+}
+
+static void record_mcu_fault(const uint8_t *body, size_t len) {
+    static char last_saved[97];
+    static int64_t last_saved_ms;
+    char msg[97];
+    size_t n = len < 96 ? len : 96;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = body[i];
+        msg[i] = (c >= 0x20 && c < 0x7f) ? (char)c : ' ';
+    }
+    while (n > 0 && msg[n - 1] == ' ') n--;
+    msg[n] = 0;
+    if (!msg[0]) strcpy(msg, "Printer Halted");
+
+    int64_t now = now_ms();
+    // Deduplicate back-to-back duplicate fault frames sent by virtualNotifyKill()
+    if (!strcmp(msg, last_saved) && now - last_saved_ms < 2000) return;
+    strcpy(last_saved, msg);
+    last_saved_ms = now;
+
+    int lfd = open("/tmp/marlin_fault.last.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (lfd >= 0) {
+        if (write(lfd, msg, strlen(msg)) == (ssize_t)strlen(msg)) {
+            close(lfd);
+            rename("/tmp/marlin_fault.last.tmp", "/tmp/marlin_fault.last");
+        } else {
+            close(lfd);
+            unlink("/tmp/marlin_fault.last.tmp");
+        }
+    }
+
+    // Persist fault history on /mnt/cache if available (rotate at 32 KiB)
+    struct stat st;
+    if (stat("/mnt/cache", &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (stat("/mnt/cache/marlin_fault.log", &st) == 0 && st.st_size > 32768) {
+            rename("/mnt/cache/marlin_fault.log", "/mnt/cache/marlin_fault.log.old");
+        }
+        int pfd = open("/mnt/cache/marlin_fault.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (pfd >= 0) {
+            char line[160];
+            int ln = snprintf(line, sizeof line, "[up=%llds] %s\n", (long long)(now / 1000), msg);
+            if (ln > 0 && write(pfd, line, (size_t)ln) == (ssize_t)ln) {
+                fsync(pfd);
+            }
+            close(pfd);
+        }
+    }
+}
+
 static int request(const uint8_t *p, size_t n) {
-    if (n < HEADER + 2 || p[0] != 1 || get32(p + 2) != session
-        || checksum(p, n - 2) != (p[n - 2] | p[n - 1] << 8)) return 0;
+    if (!n) return 0;
+    if (n < HEADER + 2 || p[0] != 1
+        || checksum(p, n - 2) != (p[n - 2] | p[n - 1] << 8)) {
+        stat_rx_crc_err++;
+        stat_dirty = 1;
+        write_stats(now_ms(), 1);
+        return 0;
+    }
+    if (p[1] == FAULT_MSG) {
+        record_mcu_fault(p + HEADER, n - HEADER - 2);
+        return 0;
+    }
+    if (get32(p + 2) != session) return 0;
     uint32_t seq = get32(p + 6);
     if (!seq || seq < last_seq || (!last_seq && p[1] != HELLO)) return 0;
-    deadline = now_ms() + 3000;
-    if (seq == last_seq) return send_frame();
+    int64_t now = now_ms();
+    deadline = now + 3000;
+    if (seq == last_seq) {
+        stat_rx_retries++;
+        stat_dirty = 1;
+        write_stats(now, 1);
+        return send_frame();
+    }
+    stat_rx_frames++;
+    stat_dirty = 1;
     last_seq = seq;
     memcpy(reply, p, HEADER);
     int size = serve(p[1], get32(p + 10), p + HEADER, n - HEADER - 2);
@@ -275,11 +369,19 @@ static int run(void) {
     size_t n = 0;
     int escaped = 0, discard = 1;
     struct pollfd fd = { .fd = port, .events = POLLIN };
+    write_stats(now_ms(), 1);
     for (;;) {
         if (ui_pid && waitpid(ui_pid, NULL, WNOHANG) == ui_pid) return -1;
-        if (now_ms() >= deadline) {
+        int64_t now = now_ms();
+        write_stats(now, 0);
+        if (now >= deadline) {
+            if (last_seq) {
+                stat_session_resets++;
+                stat_dirty = 1;
+                write_stats(now, 1);
+            }
             if ((last_seq || !session ? new_session() : send_frame()) < 0) return -1;
-            deadline = now_ms() + 500;
+            deadline = now + 500;
         }
         int ready = poll(&fd, 1, 100);
         if (ready < 0 && errno == EINTR) continue;
@@ -295,7 +397,11 @@ static int run(void) {
                 escaped = discard = 0;
             }
             else if (!discard) {
-                if (n == sizeof frame) discard = 1;
+                if (n == sizeof frame) {
+                    discard = 1;
+                    stat_rx_crc_err++;
+                    stat_dirty = 1;
+                }
                 else if (!escaped && c == ESC) escaped = 1;
                 else {
                     frame[n++] = escaped ? c ^ 0x20 : c;
@@ -306,6 +412,21 @@ static int run(void) {
     }
 }
 
+static int configure_uart(int fd, unsigned baud) {
+    struct termios2 cfg;
+    if (ioctl(fd, TCGETS2, &cfg) < 0) return -1;
+    cfg.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+    cfg.c_oflag &= ~OPOST;
+    cfg.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    cfg.c_cflag &= ~(CSIZE | PARENB | CSTOPB | CRTSCTS | CBAUD);
+    cfg.c_cflag |= CS8 | CLOCAL | CREAD | BOTHER;
+    cfg.c_cc[VMIN] = 1;
+    cfg.c_cc[VTIME] = 0;
+    cfg.c_ispeed = baud;
+    cfg.c_ospeed = baud;
+    return ioctl(fd, TCSETS2, &cfg);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || argc > 4) {
         fprintf(stderr, "usage: %s TTY [GCODE_DIRECTORY [UI]]\n", argv[0]);
@@ -314,12 +435,8 @@ int main(int argc, char **argv) {
     root = open(argc >= 3 ? argv[2] : "/mnt/cache/GCODE", O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
     if (root < 0) { perror("GCODE directory"); return 1; }
     port = open(argv[1], O_RDWR | O_NOCTTY);
-    struct termios cfg;
-    if (port < 0 || tcgetattr(port, &cfg)) { perror("TTY"); return 1; }
-    cfmakeraw(&cfg);
-    cfg.c_cflag = (cfg.c_cflag & ~(CSTOPB | CRTSCTS)) | CLOCAL | CREAD;
-    if (cfsetspeed(&cfg, B500000) || tcsetattr(port, TCSANOW, &cfg)) {
-        perror("500000 8N1");
+    if (port < 0 || configure_uart(port, VS_BAUD) < 0) {
+        perror("250000 8N1");
         return 1;
     }
     if (argc == 4) {
