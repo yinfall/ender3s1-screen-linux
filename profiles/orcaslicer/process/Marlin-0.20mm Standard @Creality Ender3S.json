@@ -1,0 +1,70 @@
+{
+    "accel_to_decel_enable": "0",
+    "brim_type": "no_brim",
+    "default_acceleration": [
+        "2500"
+    ],
+    "exclude_object": "1",
+    "from": "User",
+    "gap_infill_speed": [
+        "60"
+    ],
+    "inherits": "0.20mm Standard @Creality Ender3S1",
+    "initial_layer_acceleration": [
+        "500"
+    ],
+    "initial_layer_infill_speed": [
+        "60"
+    ],
+    "initial_layer_speed": [
+        "35"
+    ],
+    "initial_layer_travel_speed": [
+        "80%"
+    ],
+    "inner_wall_acceleration": [
+        "2500"
+    ],
+    "inner_wall_speed": [
+        "140"
+    ],
+    "internal_solid_infill_speed": [
+        "140"
+    ],
+    "name": "Marlin-0.20mm Standard @Creality Ender3S",
+    "outer_wall_acceleration": [
+        "1800"
+    ],
+    "outer_wall_speed": [
+        "90"
+    ],
+    "print_extruder_id": [
+        "1"
+    ],
+    "print_extruder_variant": [
+        "Direct Drive Standard"
+    ],
+    "print_settings_id": "Marlin-0.20mm Standard @Creality Ender3S",
+    "sparse_infill_speed": [
+        "160"
+    ],
+    "support_interface_speed": [
+        "60"
+    ],
+    "support_speed": [
+        "100"
+    ],
+    "top_surface_acceleration": [
+        "1500"
+    ],
+    "top_surface_speed": [
+        "70"
+    ],
+    "travel_acceleration": [
+        "3000"
+    ],
+    "travel_speed": [
+        "250"
+    ],
+    "version": "2.3.2.90"
+}

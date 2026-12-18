@@ -1,168 +1,99 @@
-# Ender-3 S1 Screen Linux (Allwinner F1C100s)
+# Ender-3 S1 F1C100s Marlin Screen
 
-[![Linux](https://img.shields.io/badge/Linux-6.6.75%20LTS-brightgreen.svg)](https://www.kernel.org/)
-[![U-Boot](https://img.shields.io/badge/U--Boot-2027.01--rc3-blue.svg)](https://www.denx.de/wiki/U-Boot)
-[![SoC](https://img.shields.io/badge/SoC-Allwinner%20F1C100s%20(ARM9)-orange.svg)](https://linux-sunxi.org/F1C100s)
-[![Display](https://img.shields.io/badge/Display-4.3%22%20480%C3%97272%20RGB-purple.svg)]()
-[![License](https://img.shields.io/badge/License-GPL%202.0-red.svg)](LICENSE)
+将 **Creality Ender-3 S1 原厂 4.3 寸旋钮屏（全志 F1C100s，32 MB DDR1）** 改造为运行 **Mainline Linux 6.6.75 + LVGL 9.2.2 + Web/OctoPrint/Moonraker 无线打印控制台** 的智能屏，并通过原厂 10-Pin 排线（UART2 500,000 bps `VS01` 协议）与主板 **Marlin 2.1.3** 无缝联动。
 
-将 **Creality 创想三维 Ender 3 S1 / S1 Pro 3D 打印机闲置的 4.3 寸旋钮屏（全志 F1C100s 方案，PCB Rev 1.4）** 彻底改造为一台**极速开机（1.8秒）、自带全彩 LCD 屏幕与 Ext4 持久化存储的独立嵌入式 Linux 掌上微型电脑**！
-
----
-
-<img width="2275" height="1280" alt="de251c702ef8a214e5dd3e9aee5bf555" src="https://github.com/user-attachments/assets/73c398c3-1abe-4456-a073-a251e705db55" />
-
-## 🌟 核心亮点 (Key Features)
-
-- **🛡️ 100% 零拆机、零刷 Flash、无损还原**：
-  利用全志 F1C100s 芯片原生的 BROM 启动机制，**完全不碰原厂板载 SPI NOR Flash 固件**！插上 MicroSD 卡即开机进入 Linux；拔掉卡插回打印机，**它依旧是完好如初的原装打印机屏幕**！
-- **⚡ 1.8 秒秒级极速开机**：
-  经过深度裁剪调优的 Linux 6.6.75 LTS 内核，从上电到出现交互式 `#` 终端提示符仅需 **1.8 秒**！
-- **🖥️ 三路控制台全天候交互**：
-  启动日志直显 480×272 LCD 屏幕（`/dev/tty0`），同时支持 **10-Pin 硬件串口**（`PE7`/`PE8`，`/dev/ttyS0`）与 **USB 虚拟串口**（`/dev/ttyGS0`）**同时免密登录 Shell**——插 CH340 或直插电脑 USB 都能直接进终端！
-- **💾 双分区持久化存储（Route E）**：
-  提供标准 96MB MBR 镜像（FAT32 `/boot` + Ext4 `/` 可读写持久化存储），支持 `resize2fs` 自由扩展至任意大容量 SD 卡，改文件、装软件重启不丢失。
-- **🔌 原生 USB 2.0 OTG 主从双模（实机验证通过）**：
-  焊出主板 `J3` 隐藏焊盘即可获得高速 USB 2.0；系统内置 `usbmode` 一键切换工具，支持**虚拟串口 (CDC ACM)**、**免驱 U 盘 + 串口**、**CDC NCM 网卡 + 串口** 与 **Host 主机模式**（外接键鼠/U 盘）。
-- **🤖 GitHub Actions 全自动云端构建**：
-  集成 GitHub CI/CD 工作流，云端全自动编译 U-Boot、Linux 内核并打包为仅 **~7MB** 的极小 Zip 压缩包，免去本地配置工具链的繁琐步骤。
-- **🖱️ Rufus 一键傻瓜式烧录**：
-  开箱即用，无需编写复杂的 Linux 命令行或 dd 刷盘脚本，普通 Windows 用户打开 Rufus 点一下即可完成烧录（Rufus 原生支持直接选择 zip 包）。
+> **双仓库架构说明**：本仓库负责屏幕端 Linux 系统、UI、Web 服务、USB OTG/WiFi 与切片配置归档；配套主板固件维护在独立 Fork 仓库中以保持对上游 Marlin 的 `rebase` 能力。
+> - **屏幕端（本仓库）**：[`yinfall/ender3s1-screen-linux`](https://github.com/yinfall/ender3s1-screen-linux) — 分支 `marlin-virtual-storage`（基于 `main`）
+> - **主板端（Marlin Fork）**：[`yinfall/Marlin`](https://github.com/yinfall/Marlin) — 分支 `codex/marlin-virtual-storage`（基于上游 `bugfix-2.1.x` `2fbad68483`）
+> - 原电子相框 / Klipper 屏幕方案完整保留在 `feat/photo-frame` 分支。
 
 ---
 
-## 🛠️ 硬件参数与引脚图解 (Hardware Pinout)
+## 核心特性（实机验证完成）
 
-- **主控 SoC**：Allwinner F1C100s（ARM926EJ-S 内核，内置 32MB DDR1 内存）
-- **显示屏**：4.3 英寸并行 RGB TFT 液晶屏（480×272 分辨率，24位全彩，驱动 IC 位于主板）
-- **板载存储**：MicroSD (TF) 卡槽（MMC0）+ 16MB SPI Flash
-- **供电输入**：5V 直流（整机工作功耗仅约 0.6W ~ 1.1W）
-
-### 10-Pin 屏幕插座完整定义（面朝插座）
-
-```
-       +---------------------+
- Row 1 | [ 5V ]       [ GND ]|  (左: 5V 主供电, 右: GND)
- Row 2 | [  A ]       [  B  ]|  (旋转编码器 A 相 / B 相)
- Row 3 | [BEEP]       [ ENT ]|  (蜂鸣器驱动 / 编码器按下按键)
- Row 4 | [DOUT]       [ DIN ]|  (核心串口！DOUT -> PE7/UART2_TX, DIN -> PE8/UART2_RX)
- Row 5 | [ NC ]       [ NC  ]|  (空脚)
-       +----------\ /--------+
-                  缺口
-```
-
-> **详细逆向图解**请参见：[docs/01_hardware_pinout_and_schematics.md](docs/01_hardware_pinout_and_schematics.md)  
-> **PCB 对照图**请查看：[docs/images/pinout_guide.png](docs/images/pinout_guide.png)
+| 模块 | 能力与实测表现 |
+| :--- | :--- |
+| **竖屏 LVGL 9.2 操控界面** | 272×480 逻辑竖屏（硬件 480×272 旋转 + 局部扫描线刷屏 + 差量控件更新），空闲 CPU **0.0%**、可用内存 **7–8 MB / 21 MB**；支持本地/主板 SD/U 盘三源打印、实时调温/调参/Babystep Z、四角调平、PID/EEPROM、180° 翻转与断电续打（PLR） |
+| **Web / OrcaSlicer 无线直连** | 内置极简 HTTP 服务器（同时兼容 **OctoPrint** 与 **Moonraker** 上传接口），支持网页控制台、G-code 流式上传（16 KB 固定缓冲不涨内存）、实时终端及文件管理 |
+| **一键远程刷写主板固件（MCU OTA）** | 网页或 [`flash_mcu_remote.py`](./flash_mcu_remote.py) 上传 STM32 `.bin` → 经 UART2 `ActFlashMcu` 写入主板 SD 卡 `STM32F4_UPDATE/` 并自动重启刷机（实测全程 **~12 秒**） |
+| **USB OTG 双角色 + 独立速率控制** | 屏幕菜单一键切换 `Net+Serial (NCM)`、`Storage+Serial (BOOT/SD)`、`Serial Only`、`USB Host (WiFi/U 盘)`；支持 **Host Speed（默认 12M FS）** 与 **Device Speed（默认 480M HS）** 独立持久化切换 |
+| **USB WiFi 稳定直连（RTL8188CUS）** | 内置 Linux 6.6 `rtl8192cu`（`swenc=1` 软加密 + `4×4 KB` PIO 缓冲）+ 静态精简 `wpa_supplicant` + `wifimgr` 保活自愈看门狗；实测 ping **8.9 ms（0% 丢包）**、无线连续上传 **540–580 KB/s** 零掉线 |
+| **高速 Marlin 2.1.3 联动** | 配套主板配置启用正式版 **Input Shaping (`M593`) + Smooth Linear Advance (`M900`) + `BLOCK_BUFFER_SIZE 32`**，并归档已对齐的 [OrcaSlicer 配置文件](./profiles/orcaslicer/) |
 
 ---
 
-## 🚀 1分钟快速上手 (Quick Start)
+## 系统拓扑
 
-### 1. 准备材料
-- 一张任意容量的 MicroSD (TF) 卡（推荐 512MB ~ 64GB）
-- 读卡器
-- USB-TTL 串口模块（如 CH340 / CP2102 / FT232R，3.3V 逻辑电平）
-- 5V 电源（可直接取电脑 USB 5V）
-
-### 2. 烧录系统镜像
-1. 下载本项目预编译好的完整镜像：[output/ender3s1_linux.img](output/ender3s1_linux.img)（约 96MB）；
-2. 插入 MicroSD 卡，打开 [Rufus](https://rufus.ie/)；
-3. **设备**选择你的 MicroSD 卡；
-4. **引导类型选择**点击“选择”，右下角文件类型切换为 `所有文件 (*.*)`，选中 `ender3s1_linux.img`；
-5. 点击**“开始”**，等待 10 秒提示完成。
-
-### 3. 接线与开机
-1. 将 5V 和 GND 分别接至 10-Pin 插座的 **Row 1**；
-2. 将 USB-TTL 的 **RXD** 连至 **Row 4 DOUT**（PE7），**TXD** 连至 **Row 4 DIN**（PE8）；
-3. 插入烧录好的 MicroSD 卡，上电！
-4. **效果**：
-   - LCD 屏幕背光自动点亮，U-Boot 图标出现，随后进入 Linux 启动日志滚动；
-   - 1.8 秒后，屏幕与串口终端同时弹出 BusyBox 交互式 `#` 终端！
-
----
-
-## 📂 项目结构 (Repository Structure)
-
-```
-.
-├── .github/workflows/
-│   └── build.yml                        # GitHub Actions 全自动云端构建与 Release
-├── docs/                                # 完整逆向与移植工程全套文档
-│   ├── 01_hardware_pinout_and_schematics.md  # 硬件引脚、供电与芯片反向工程
-│   ├── 02_uboot_porting_and_debugging.md     # U-Boot 显存溢出致命Bug攻坚
-│   ├── 03_serial_and_peripherals_guide.md    # 串口调试与外设陷阱排除
-│   ├── 04_rufus_sd_card_image_guide.md       # 镜像分区结构与 Rufus 烧录指南
-│   ├── 05_linux_kernel_porting_and_rootfs.md # Linux 6.6 LTS 裁剪与文件系统
-│   └── images/                               # 高清 PCB 实物与走线参考照片
-├── patches/                             # 针对源码的精准 Git 补丁
-│   ├── 0001-u-boot-f1c100s-ender3s1-screen.patch     # U-Boot 显存Bug修复与屏幕补丁
-│   └── 0002-linux-musb-fix-rx-fifo-flush-regression.patch # 修复 Linux 6.6.75 MUSB U盘 RX FIFO 丢包回归
-├── output/                              # 预编译全套二进制与产物
-│   ├── ender3s1_linux.img               # 96MB 双分区标准烧录镜像（开箱即用）
-│   ├── u-boot-sunxi-with-spl.bin        # 适配本屏幕的 U-Boot 引导程序
-│   ├── zImage                           # Linux 6.6.75 LTS 极速启动内核
-│   ├── suniv-f1c100s-licheepi-nano.dtb  # 适配 480x272 与背光 PWM 的设备树
-│   └── boot.scr                         # U-Boot 自动化引导脚本
-├── build_uboot.sh                       # U-Boot 自动化下载与打补丁构建脚本
-├── build_kernel.sh                      # Linux 内核一键构建脚本
-├── build_busybox.sh                     # 极简 BusyBox Rootfs 构建脚本
-├── build_image.sh                       # 双分区 SD 卡镜像自动打包与压缩脚本
-├── LICENSE                              # GPL-2.0 开源许可证
-└── README.md                            # 本说明文档
+```mermaid
+flowchart LR
+    Slicer["OrcaSlicer / 浏览器"] -->|"WiFi (12M FS, ~580 KB/s)\n或 USB NCM (192.168.7.2)"| Web["marlin-ui Web/HTTP\n(OctoPrint + Moonraker API)"]
+    Web <--> VS["virtual-storage\n(Unix Socketpair)"]
+    LVGL["LVGL 9.2 竖屏 UI\n(/dev/fb0)"] <--> VS
+    VS <-->|"10-Pin 原厂排线\nUART2 500000 8N1 (VS01)"| MCU["Ender-3 S1 主板\nSTM32F401 Marlin 2.1.3"]
+    MCU <--> Enc["原厂旋钮编码器\n(EXP3 PB15/PB12/PB14)"]
+    MCU <--> SD["主板 TF 卡\n(本地打印 & MCU OTA)"]
 ```
 
 ---
 
-## 🔧 从源码构建 (Build from Source)
+## 快速构建（Linux / WSL）
 
-环境要求：Ubuntu 20.04 / 22.04 LTS 或 WSL2，安装交叉编译工具链：
-```bash
-sudo apt-get install -y gcc-arm-linux-gnueabi build-essential git bison flex libssl-dev bc
-```
-
-### 1. 一键构建全部组件 (U-Boot / BusyBox / Linux 6.6 / SD 镜像)
-```bash
-./build_uboot.sh    # 下载 v2027.01-rc3 并自动应用屏幕与显存修复补丁
-./build_busybox.sh  # 构建静态 BusyBox 根文件系统（内置 usbmode 工具）
-./build_kernel.sh   # 下载 Linux 6.6.75 LTS 并编译内核与设备树
-./build_image.sh    # 打包 96MB 双分区镜像与 ~7MB ZIP 压缩包
-```
-
----
-
-## 🔌 USB OTG 使用说明 (`usbmode`)
-
-焊接引出主板 `J3` 焊盘（详见 [docs/01_hardware_pinout_and_schematics.md](docs/01_hardware_pinout_and_schematics.md#32-j3-未贴片测试焊盘全志原生-usb-20-otg-接口已实机焊线验证通过-)）后，开机默认启用 **「USB 虚拟串口 + CDC NCM 网卡」二合一模式（`usbmode net`）**，插上电脑即可同时获得免驱 COM 口与高速 USB 网卡（自动 DHCP，板子 IP `192.168.7.2`）。可在终端随时切换模式：
+依赖：`arm-linux-gnueabi-gcc`（已验证 Ubuntu GCC 15.2.0）、`make`、`fakeroot`、`python3`、`u-boot-tools`（`mkimage`）、`dosfstools`、`mtools`、`e2fsprogs`、`fdisk`（`sfdisk`）、`zip`、`wget`。
 
 ```bash
-usbmode status    # 查看当前 USB 主从状态、UDC 连接状态及接入设备
-usbmode net       # 「CDC NCM 网卡 + 虚拟串口」二合一模式（开机默认，Win10/11 免驱 + 自动 DHCP，IP: 192.168.7.2）
-usbmode udisk     # 「免驱 U 盘 + 虚拟串口」二合一模式（将 SD 卡 BOOT 分区映射给电脑读写，串口保持在线）
-usbmode serial    # 仅 USB 虚拟串口模式 (/dev/ttyGS0，支持免密登录)
-usbmode rndis     # 传统 RNDIS USB 网卡（备用，IP: 192.168.7.2/24）
-usbmode host      # Host 主机模式（外接 USB 鼠标 / 键盘 / U 盘，需 5V 供电）
-usbmode off       # 停止模拟并自动重新挂载 /boot
+export BUILD_DIR="$PWD/build"
+
+bash build_uboot.sh               # 1. 编译 U-Boot SPL + Main (patch 0001)
+fakeroot bash build_busybox.sh    # 2. 编译 BusyBox、wpa_supplicant、virtual-storage、marlin-ui 并打包 rootfs.cpio.gz
+bash build_kernel.sh              # 3. 编译 Linux 6.6.75 zImage + DTB (patches 0002~0005)
+bash build_image.sh               # 4. 打包 96MB 双分区镜像 output/ender3s1_linux.img(.zip)
+```
+
+> 编译产物位于 `output/`（已加入 `.gitignore`，不进入 Git 历史，正式发布统一归档至 GitHub Releases）。
+
+### 无硬件回环测试（在相邻 `Marlin` 仓库根目录运行）
+
+```bash
+LVGL_SOURCE=/abs/path/to/lvgl-v9.2.2 \
+  bash buildroot/tests/virtual-storage/loopback.sh ../ender3s1_F1C100s_screen
 ```
 
 ---
 
-## 💡 玩法展望与进阶改造 (Roadmap & Ideas)
+## 完整文档目录
 
-这块屏幕可玩性极高，已完成与可扩展的方向包括：
-- [x] **Linux 6.6 LTS 内核与 1.8 秒极速开机**
-- [x] **480×272 并行 RGB LCD 屏幕终端驱动**
-- [x] **Ext4 双分区读写持久化存储**
-- [x] **USB OTG 焊盘引出 (J3) 与主从双模驱动**：已实机验证通过，内置 `usbmode` 支持虚拟串口、U 盘+串口、CDC NCM 网卡+串口与 Host 外设
-- [ ] **旋钮硬件接入**：通过跳线将板载旋转编码器（A/B/ENT）接入 Port E 中断引脚，配合 `uEnv.txt` 动态切换 DTB 启用 Linux `rotary-encoder` 驱动
-- [ ] **LVGL 9.x 现代化 GUI 桌面**：
-  - 📷 **复古电子相册**（USB 拖拽传图，平滑幻灯片）
-  - 📖 **EPUB / TXT 口袋小说阅读器**（旋钮转动翻页）
-  - 🖥️ **PC 硬件监视副屏**（AIDA64 / HWiNFO 电脑温度仪表盘）
-  - 🖨️ **Klipper 3D 打印状态监控屏**（通过 Moonraker API 实时展示打印模型与进度）
+所有硬件逆向、系统移植、架构设计、USB/WiFi 调优与日常维护文档统一收录于 [`docs/`](./docs/README.md)：
+
+| 编号 | 文档 | 核心内容 |
+| :---: | :--- | :--- |
+| **01** | [硬件逆向与引脚定义](./docs/01_hardware_pinout_and_schematics.md) | F1C100s 屏幕 PCB 逆向、10-Pin 插座、J2/J3 焊盘、供电与 40-Pin LCD |
+| **02** | [U-Boot 移植与显存 Bug 修复](./docs/02_uboot_porting_and_debugging.md) | BROM 安全引导、UART2 移植、32 MB 内存 4K 显存溢出修复与 PE6 背光 |
+| **03** | [串口交互与外设调试指南](./docs/03_serial_and_peripherals_guide.md) | CH340 接线防坑、U-Boot 控制台与常用底层调试命令 |
+| **04** | [SD 卡镜像结构与 Rufus 烧录](./docs/04_rufus_sd_card_image_guide.md) | eGON 引导区 + 双分区 MBR 布局与安全烧录流程 |
+| **05** | [Linux 6.6 内核移植与 BusyBox](./docs/05_linux_kernel_porting_and_rootfs.md) | 内核裁剪、DTS 适配、SimpleFB 时钟门控修复与 Initramfs 打包 |
+| **06** | [Marlin 虚拟存储与双仓架构](./docs/06_marlin_virtual_storage_architecture.md) | `VS01` 协议、LVGL/Web 架构、一键 MCU OTA、配套 Marlin 编译与 EEPROM 校准 |
+| **07** | [USB OTG 双角色、WiFi 与速率调优](./docs/07_usb_otg_wifi_and_speed_tuning.md) | Host 12M / Device 480M 工程原理、补丁 `0002`–`0005` 详解、RTL8188CUS 配网与局域网代理 |
+| **08** | [OrcaSlicer 配置归档与运维排错](./docs/08_orcaslicer_profiles_and_maintenance.md) | 切片配置导入与热床原点校准、TF 卡无损扩容、无线 OTA 更新屏幕与常见故障排查 |
 
 ---
 
-## 📄 开源许可证 (License)
+## 仓库目录速览
 
-本项目遵循 [GPL-2.0](LICENSE) 开源许可证。
-欢迎各类复刻、二次开发与改进，如有帮助请给个 ⭐️ Star！
+```text
+ender3s1-screen-linux/
+├── apps/
+│   ├── marlin/                  # LVGL 9.2 竖屏 UI + 内置 Web/OctoPrint/Moonraker 服务器
+│   └── virtual-storage/         # UART2 500kbaud VS01 虚拟存储守护进程
+├── docs/                        # 完整逆向、架构、构建、调优与运维知识库 (01~08)
+├── firmware/rtlwifi/            # RTL8188CUS WiFi 固件 (rtl8192cufw*.bin)
+├── output/boot.cmd              # U-Boot 启动脚本源码 (二进制产物不进 Git)
+├── patches/                     # U-Boot (0001) 与 Linux 6.6.75 (0002~0005) 独立非重叠补丁集
+├── profiles/orcaslicer/         # 已实测验证的 OrcaSlicer 机器与高速工艺配置
+├── build_uboot.sh               # U-Boot 构建脚本
+├── build_wifi_tools.sh          # 静态 ARM wpa_supplicant / wpa_cli 构建脚本
+├── build_busybox.sh             # BusyBox + rootfs + usbmode/wifimgr + 应用打包脚本
+├── build_kernel.sh              # Linux 6.6.75 内核 + 内嵌 Initramfs + DTB 构建脚本
+├── build_image.sh               # 96 MB 双分区 SD 卡镜像打包脚本
+├── flash_mcu_remote.py          # 一键无线/有线远程刷写 STM32 主板固件工具
+└── suniv-f1c100s-licheepi-nano.dts  # F1C100s 设备树 (32MB DDR1, UART2, USB OTG, SimpleFB)
+```

@@ -1,39 +1,49 @@
-# Creality Ender 3 S1 屏幕主板 (全志 F1C100s) 逆向与移植知识库
+# Creality Ender-3 S1 屏幕主板 (全志 F1C100s) 工程知识库
 
-本目录记录了对 **Creality 创想三维 Ender 3 S1 3D打印机原厂 4.3 寸显示屏主板（全志 F1C100s SoC，PCB Rev 1.4）** 进行完全逆向工程、串口引出、U-Boot 移植、背光控制、并行 RGB LCD 显示驱动适配、Mainline Linux 6.6 LTS 内核移植与 BusyBox 系统构建的全部技术成果与实战经验。
+本目录系统记录了 **Creality Ender-3 S1 原厂 4.3 寸显示屏（全志 F1C100s SoC，PCB Rev 1.4）** 从硬件逆向、U-Boot 与 Mainline Linux 6.6 LTS 移植，到 Marlin `VS01` 虚拟存储、LVGL 竖屏操控、Web/OrcaSlicer 无线打印、USB OTG/WiFi 速率调优以及日常运维排错的完整技术文档。
 
 ---
 
-## 目录索引
+## 文档总览
 
-- [01_硬件逆向与引脚定义 (Hardware Pinout & Schematics)](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/01_hardware_pinout_and_schematics.md)
-  - 核心元器件与芯片拓扑
-  - 10-Pin 屏幕插座完整引脚定义
-  - 板载测试焊盘（J2 串口、J3 USB OTG / FEL 模式）
-  - 供电系统架构（DCDC 稳压、背光升压 U12）
-  - LCD 屏幕面板规格与 40-Pin FPC 引脚
+### 第一部分：底层硬件逆向与系统移植（基础篇）
 
-- [02_U-Boot移植与显存Bug修复 (U-Boot Porting & Framebuffer Fix)](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/02_uboot_porting_and_debugging.md)
-  - 全志 F1C100s BROM 启动机制与免拆机安全引导
-  - Mainline U-Boot 针对 UART2（PE7/PE8）的底层修改
-  - **核心重大 Bug 解决**：全志通用驱动在 32MB 内存上的 4K 显存溢出致命崩溃
-  - 4.3 寸 480×272 LCD 并行 RGB 显示参数与背光 PE6 自动配置
+1. **[01_硬件逆向与引脚定义](./01_hardware_pinout_and_schematics.md)**
+   - F1C100s 核心元器件拓扑、10-Pin 屏幕插座引脚定义
+   - 板载测试焊盘（J2 UART0、J3 USB OTG / FEL）与供电/背光升压电路（U12 / PE6）
+   - 4.3 寸 480×272 并行 RGB 面板规格与 40-Pin FPC 引脚
 
-- [03_串口交互与常见问题排查 (Serial & Troubleshooting)](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/03_serial_and_peripherals_guide.md)
-  - ESP-01 专用 CH340 模块丝印反标陷阱
-  - 启动阶段串口异常字符（`$` 滚屏）分析与消除
-  - U-Boot 常用控制台与外设调试命令汇总
+2. **[02_U-Boot 移植与显存 Bug 修复](./02_uboot_porting_and_debugging.md)**
+   - F1C100s BROM SD 卡优先安全引导机制（不破坏原厂 SPI Flash）
+   - UART2（PE7/PE8）移植、32 MB 内存 4K 显存溢出致命 Bug 修复与背光配置
 
-- [04_SD 卡镜像制作与 Rufus 烧录指南 (SD Card Image & Rufus Guide)](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/04_rufus_sd_card_image_guide.md)
-  - 零脚本安全策略与 64MB RAW 镜像结构
-  - eGON 引导扇区 (Sector 16) 与 FAT32 (Sector 2048) 架构
-  - Rufus 图形化烧录详细步骤与注意事项
+3. **[03_串口交互与外设调试指南](./03_serial_and_peripherals_guide.md)**
+   - CH340 模块反标排查、启动阶段异常字符处理与 U-Boot 调试命令
 
-- [05_Linux 内核移植与 BusyBox 文件系统指南 (Linux Kernel & Rootfs)](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/05_linux_kernel_porting_and_rootfs.md)
-  - Linux 6.6 LTS 内核裁剪与体积优化（ARM926EJ-S @ -Os）
-  - 设备树（DTS）内存节点修补与 UART2 串口绑定
-  - SimpleFB 显示驱动与时钟门控（CCF）花屏故障攻关
-  - 内置 BusyBox Initramfs 制作与秒级启动配置
+4. **[04_SD 卡镜像制作与 Rufus 烧录指南](./04_rufus_sd_card_image_guide.md)**
+   - eGON 引导扇区（Sector 16）+ FAT32 `/boot` + EXT4 `/mnt/cache` 分区结构
+   - Rufus / BalenaEtcher 烧录步骤与防误写规范
+
+5. **[05_Linux 内核移植与 BusyBox 文件系统指南](./05_linux_kernel_porting_and_rootfs.md)**
+   - Linux 6.6.75 LTS ARM926EJ-S (`-Os`) 裁剪策略与内存优化
+   - 设备树（DTS）修补、SimpleFB 时钟门控花屏修复与内置 Initramfs 启动链
+
+### 第二部分：Marlin 智能屏系统、无线与运维（应用篇）
+
+6. **[06_Marlin 虚拟存储与双仓架构指南](./06_marlin_virtual_storage_architecture.md)**
+   - 屏幕仓库与 `yinfall/Marlin` (`codex/marlin-virtual-storage`) 的双仓分工与版本对应
+   - UART2 500,000 bps `VS01` 协议、LVGL 9.2 竖屏性能优化与 Web/OctoPrint/Moonraker 接口
+   - 一键远程刷写 STM32 主板固件（MCU OTA）、配套 Marlin 高速固件构建与 EEPROM 校准清单
+
+7. **[07_USB OTG 双角色、WiFi 与速率调优指南](./07_usb_otg_wifi_and_speed_tuning.md)**
+   - `usbmode` 全部模式（`net` / `serial` / `udisk` / `host`）与 `Host Speed / Device Speed` 独立控制
+   - **深度排错复盘**：F1C100s `sunxi-musb` 480 Mbps `ep2 RX three-strikes` 根因解析与 12 Mbps 甜点方案
+   - 内核补丁 `0002`–`0005` 逐项说明、RTL8188CUS 配网、`wifimgr` 自愈看门狗与可选 Nginx 代理
+
+8. **[08_OrcaSlicer 配置归档与运维排错手册](./08_orcaslicer_profiles_and_maintenance.md)**
+   - 已归档的 OrcaSlicer 机器/高速工艺配置导入方法与 10 mm / 8 mm 热床原点对齐原理
+   - 自适应快速调平（`G29 S7200`）与纯 `M420 S1` 无调平配置使用规范
+   - 屏幕 TF 卡 `/mnt/cache` 无损扩容、无线/NCM 更新 `zImage` 流程与高频故障排错清单
 
 ---
 
@@ -41,26 +51,9 @@
 
 | 图例 | 路径 | 描述 |
 | :--- | :--- | :--- |
-| **引脚接线指南** | [pinout_guide.png](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/images/pinout_guide.png) | 10-Pin 插座、J2/J3 焊盘与芯片引脚对照 |
-| **F1C100s 芯片图** | [f1c100s_chip.png](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/images/f1c100s_chip.png) | QFN-88 封装与周边去耦电容细节 |
-| **10-Pin 插座特写** | [crop_conn.png](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/images/crop_conn.png) | 背面 10-Pin 贴片插座走线 |
-| **J2 日志串口测试点** | [crop_j2.png](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/images/crop_j2.png) | UART0 TX 测试点焊盘 |
-| **J3 USB OTG 焊盘** | [crop_j3.png](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/images/crop_j3.png) | 原生 USB D+/D- 测试点 |
-| **U12 背光升压芯片** | [u12_superzoom_enh.png](file:///D:/AIworkspace/ender3s1_F1C100s_screen/docs/images/u12_superzoom_enh.png) | SOT23-6 升压电路与 PE6 控制走线 |
-
----
-
-## 项目里程碑达成状态（100% 全部达成）
-
-| 里程碑任务 | 状态 | 详细说明 |
-| :--- | :---: | :--- |
-| **WSL 交叉编译工具链** | ✅ 完成 | Ubuntu 环境配置 `gcc-arm-linux-gnueabi` (软浮点 ARM926EJ-S) |
-| **物理引脚逆向与接线** | ✅ 完成 | 确认 10-pin `DOUT`/`DIN` 走线直通 `PE7`/`PE8`，接通 CH340 串口 |
-| **U-Boot SD 卡安全引导** | ✅ 完成 | 利用 BROM 优先加载 SD 卡机制，无需破坏原厂 SPI Flash |
-| **U-Boot 串口双向交互** | ✅ 完成 | 移植 UART2 驱动，实现 115200 8N1 命令行双向交互 |
-| **LCD 背光控制逆向** | ✅ 完成 | 确认背光使能脚为 `PE6`（原生 PWM1），实现软控点亮与调光 |
-| **U-Boot 并行 RGB LCD 显示** | ✅ 完成 | 修复 31.6MB 显存溢出致命 Bug，成功在 480×272 屏幕上点亮 U-Boot 图标 |
-| **Linux 6.6 LTS 内核引导** | ✅ 完成 | 修复设备树内存缺失与串口错位，实现 1.8 秒秒级极速开机 |
-| **SimpleFB 液晶控制台** | ✅ 完成 | 修复时钟门控花屏 Bug，实现屏幕终端全天候常亮 |
-| **BusyBox 交互式 Shell** | ✅ 完成 | 双路控制台（串口 + 屏幕）全功能交互 Shell（支持作业控制、Tab 补全） |
-| **打包 Rufus 官方安全烧录镜像** | ✅ 完成 | 产出 `output/ender3s1_linux.img` 标准 64MB 镜像，杜绝误写电脑硬盘 |
+| **引脚接线指南** | [`images/pinout_guide.png`](./images/pinout_guide.png) | 10-Pin 插座、J2/J3 焊盘与芯片引脚对照 |
+| **F1C100s 芯片图** | [`images/f1c100s_chip.png`](./images/f1c100s_chip.png) | QFN-88 封装与周边去耦电容细节 |
+| **10-Pin 插座特写** | [`images/crop_conn.png`](./images/crop_conn.png) | 背面 10-Pin 贴片插座走线 |
+| **J2 日志串口测试点** | [`images/crop_j2.png`](./images/crop_j2.png) | UART0 TX 测试点焊盘 |
+| **J3 USB OTG 焊盘** | [`images/crop_j3.png`](./images/crop_j3.png) | 原生 USB D+/D- 测试点 |
+| **U12 背光升压芯片** | [`images/u12_superzoom_enh.png`](./images/u12_superzoom_enh.png) | SOT23-6 升压电路与 PE6 控制走线 |
