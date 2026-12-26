@@ -248,6 +248,8 @@ canvas{width:100%;height:110px;background:#0d1522;border:1px solid var(--bd);bor
     <summary style="cursor:pointer">通信诊断 · UART2</summary>
     <div class="kv"><span>屏幕接收</span><b id="rxStats">--</b></div>
     <div class="kv"><span>主板通信</span><b id="txStats">--</b></div>
+    <div class="kv"><span>最大服务间隔</span><b id="gapStats">--</b></div>
+    <div class="kv"><span>上次断连</span><b id="linkFault">--</b></div>
     <div class="kv"><span>暂停记录</span><b id="pauseStats">--</b></div>
     <div class="kv"><span>最近故障</span><b id="lastFault">--</b></div>
   </details>
@@ -361,6 +363,12 @@ async function poll(){
         '最大间隔 '+u.max_service_gap_ms+' ms · 接收异常 '+u.mcu_rx_crc_err+' · 重发 '+u.mcu_tx_retries;
       g('pauseStats').textContent=u.link_pause_count==null?'暂无数据':
         '断连暂停 '+u.link_pause_count+' · 最近原因 '+(reasons[u.last_pause_reason]||'未知');
+      g('gapStats').textContent=u.g28_gap_ms==null?'暂无数据':
+        'G28 '+u.g28_gap_ms+' ms · G29 '+u.g29_gap_ms+' ms · EEPROM '+u.eeprom_gap_ms+' ms';
+      const failures={session_changed:'会话变更',rejected:'请求被拒绝',tx_stalled:'发送阻塞',no_response:'应答超时'};
+      g('linkFault').textContent=!u.last_link_fault||u.last_link_fault==='none'?'暂无':
+        (failures[u.last_link_fault]||'未知')+' · '+(u.fault_command||'无指令')+' · 已发 '+u.fault_tx_sent+'/'+u.fault_tx_length+
+        ' B · 文件偏移 '+u.fault_file_pos+' B · 开机后 '+(u.fault_uptime_ms/1000).toFixed(1)+' s';
       g('lastFault').textContent=s.fault||'暂无';
     }
     g('wifiBadge').textContent=s.wifi_state||'NO_DEVICE';

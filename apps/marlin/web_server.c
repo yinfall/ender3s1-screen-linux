@@ -811,6 +811,19 @@ static void handle_status(int fd) {
                       "\"link_pause_count\":%u,\"last_pause_reason\":\"%s\"",
                   st.diagnostics.max_gap, st.diagnostics.rx_errors, st.diagnostics.retries,
                   st.diagnostics.link_pauses, r < sizeof reasons / sizeof *reasons ? reasons[r] : "unknown");
+        if (st.diagnostics.extended) {
+            static const char *const failures[] = {"none", "session_changed", "rejected", "tx_stalled", "no_response"};
+            const typeof(st.diagnostics) *d = &st.diagnostics;
+            unsigned f = d->failure;
+            char cmd[8] = "";
+            if (d->letter >= 'A' && d->letter <= 'Z')
+                snprintf(cmd, sizeof cmd, "%c%u", d->letter, d->code);
+            sb_printf(&s, ",\"last_link_fault\":\"%s\",\"fault_command\":\"%s\",\"fault_uptime_ms\":%u,"
+                          "\"fault_file_pos\":%u,\"fault_tx_sent\":%u,\"fault_tx_length\":%u,"
+                          "\"g28_gap_ms\":%u,\"g29_gap_ms\":%u,\"eeprom_gap_ms\":%u",
+                      f < sizeof failures / sizeof *failures ? failures[f] : "unknown", cmd,
+                      d->fault_ms, d->fault_pos, d->sent, d->length, d->gap_g28, d->gap_g29, d->gap_eeprom);
+        }
     }
     sb_puts(&s, "}}");
     send_sb(fd, 200, "OK", &s);

@@ -2182,6 +2182,29 @@ static void web_notify_files_changed(void) {
     g_web_files_dirty = 1;
 }
 
+// EVENT is padded to 96 bytes by the server. SD entries use these bytes for names.
+static void decode_diagnostics(const uint8_t *t) {
+    if (t[45] != 0xFF || t[56] != 0xD4) return;
+    g_diag.valid = 1;
+    g_diag.max_gap = get32u(t + 57);
+    g_diag.rx_errors = get32u(t + 61);
+    g_diag.retries = get32u(t + 65);
+    g_diag.link_pauses = get32u(t + 69);
+    g_diag.reason = t[73];
+    g_diag.extended = t[74] == 0xD5;
+    if (!g_diag.extended) return;
+    g_diag.failure = t[75];
+    g_diag.sent = t[76];
+    g_diag.length = t[77];
+    g_diag.letter = t[78];
+    g_diag.code = get16u(t + 79);
+    g_diag.fault_ms = get32u(t + 81);
+    g_diag.fault_pos = get32u(t + 85);
+    g_diag.gap_g28 = get16u(t + 89);
+    g_diag.gap_g29 = get16u(t + 91);
+    g_diag.gap_eeprom = get16u(t + 93);
+}
+
 int main(int argc, char **argv) {
     if (argc != 3 || display_init()) return 1;
     signal(SIGCHLD, SIG_IGN);
@@ -2273,14 +2296,7 @@ int main(int argc, char **argv) {
             g_tel.sd_entry_count = get16u(t + 46);
             g_tel.sd_entry_size  = get32u(t + 48);
             g_tel.job_filesize   = get32u(t + 52);
-            if (t[45] == 0xFF && t[56] == 0xD4) {
-                g_diag.valid = 1;
-                g_diag.max_gap = get32u(t + 57);
-                g_diag.rx_errors = get32u(t + 61);
-                g_diag.retries = get32u(t + 65);
-                g_diag.link_pauses = get32u(t + 69);
-                g_diag.reason = t[73];
-            }
+            decode_diagnostics(t);
             memcpy(g_tel.sd_name, t + 56, 39);
             g_tel.sd_name[39] = 0;
             trim_utf8(g_tel.sd_name);

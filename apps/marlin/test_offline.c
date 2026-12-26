@@ -81,15 +81,34 @@ int main(void) {
     capture("print.raw");
     g_usb_mode = USB_NET_NCM;
     capture("usb.raw");
-    g_diag.valid = 1;
-    g_diag.reason = 1;
-    g_diag.max_gap = 23;
+    uint8_t event[96] = { [45]=0xFF, [56]=0xD4, [57]=23, [73]=1 };
+    decode_diagnostics(event);
+    assert(g_diag.valid && !g_diag.extended);
+    event[74]=0xD5; event[75]=3; event[76]=62; event[77]=111;
+    event[78]='G'; event[79]=29; event[85]=11; event[86]=49;
+    event[93]=0x7A; event[94]=5;
+    decode_diagnostics(event);
+    assert(g_diag.extended && g_diag.sent == 62 && g_diag.length == 111);
+    // SD filenames reuse the diagnostic bytes, even if they contain a marker.
+    event[45] = 0;
+    event[75] = 0;
+    decode_diagnostics(event);
+    assert(g_diag.extended && g_diag.failure == 3);
     g_bridge.get_snapshot = web_get_snapshot;
     g_bridge.gcode_dir = g_root;
     web_usb_network = 1;
     check_api(handle_status, "\"usb_network\":1");
     check_api(handle_status, "\"last_pause_reason\":\"link\"");
     check_api(handle_status, "\"max_service_gap_ms\":23");
+    check_api(handle_status, "\"last_link_fault\":\"tx_stalled\"");
+    check_api(handle_status, "\"fault_command\":\"G29\"");
+    check_api(handle_status, "\"fault_file_pos\":12555");
+    check_api(handle_status, "\"eeprom_gap_ms\":1402");
+    // An older MCU sends only D4. Never expose the previous D5 fault.
+    event[45] = 0xFF;
+    memset(event + 74, 0, sizeof event - 74);
+    decode_diagnostics(event);
+    assert(g_diag.valid && !g_diag.extended);
     check_api(handle_files_all, "\"local\":[{\"name\":\"实体模型131.gcode\"");
     puts("PASS local uploads, 128-file limit, UTF-8, Han glyphs, RSSI, status and file APIs");
 }

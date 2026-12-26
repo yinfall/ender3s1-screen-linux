@@ -35,7 +35,9 @@ typedef struct {
     uint8_t usb_network, wifi_bars;
     struct {
         uint32_t max_gap, rx_errors, retries, link_pauses;
-        uint8_t valid, reason;
+        uint8_t valid, reason, extended, failure, sent, length, letter;
+        uint16_t code, gap_g28, gap_g29, gap_eeprom;
+        uint32_t fault_ms, fault_pos;
     } diagnostics;
 } WebSnapshot;
 
