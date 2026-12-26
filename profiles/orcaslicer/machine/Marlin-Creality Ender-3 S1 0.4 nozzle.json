@@ -29,8 +29,8 @@
         "3000"
     ],
     "machine_max_acceleration_z": [
-        "200",
-        "200"
+        "400",
+        "400"
     ],
     "machine_max_jerk_e": [
         "10",
@@ -61,8 +61,8 @@
         "500"
     ],
     "machine_max_speed_z": [
-        "5",
-        "5"
+        "12",
+        "12"
     ],
     "machine_start_gcode": "M140 S[bed_temperature_initial_layer_single] ; 开始预热热床\nM104 S150 ; 喷嘴先预热到150℃防止调平时滴胶\nG90 ; 绝对坐标\nM83 ; 挤出机相对模式\n\nM190 S[bed_temperature_initial_layer_single] ; 等待热床到位\nG28 ; 全轴归零\nG29 S7200 L{max(20, min(178, int(first_layer_print_min[0] - 5)))} R{min(198, max(max(20, min(178, int(first_layer_print_min[0] - 5))) + 20, int(first_layer_print_max[0] + 5)))} F{max(20, min(174, int(first_layer_print_min[1] - 5)))} B{min(194, max(max(20, min(174, int(first_layer_print_min[1] - 5))) + 20, int(first_layer_print_max[1] + 5)))} ; 按实际打印区域做高速自适应网床调平（120mm/s）\n\nG1 X12.0 Y28.0 Z5.0 F3000 ; 移到热床左内侧擦料起点上方等待升温\nM109 S[nozzle_temperature_initial_layer] ; 等待喷嘴升至首层温度\n\n; 绘制 3mm x 60mm 实心长矩形擦料片（Z=0.32mm 易撕除，物理位置约 X=2~4.5mm, Y=20~80mm）\nG92 E0\nG1 Z0.32 F300\nG1 X12.0 Y88.0 Z0.32 F1800 E4.5\nG1 X12.5 Y88.0 Z0.32 F1800 E0.04\nG1 X12.5 Y28.0 Z0.32 F1800 E4.5\nG1 X13.0 Y28.0 Z0.32 F1800 E0.04\nG1 X13.0 Y88.0 Z0.32 F1800 E4.5\nG1 X13.5 Y88.0 Z0.32 F1800 E0.04\nG1 X13.5 Y28.0 Z0.32 F1800 E4.5\nG1 X14.0 Y28.0 Z0.32 F1800 E0.04\nG1 X14.0 Y88.0 Z0.32 F1800 E4.5\nG1 X14.5 Y88.0 Z0.32 F1800 E0.04\nG1 X14.5 Y28.0 Z0.32 F1800 E4.5\nG1 E-0.5 F1800 ; 微量回抽断料\nG1 X17.0 Y28.0 Z0.32 F5000 ; 侧移擦断丝头\nG1 Z2.0 F300 ; 抬升喷嘴\nG1 E0.5 F1800 ; 补回压力准备正式打印\nG92 E0",
     "name": "Marlin-Creality Ender-3 S1 0.4 nozzle",
