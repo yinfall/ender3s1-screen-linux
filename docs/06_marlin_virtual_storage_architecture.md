@@ -143,3 +143,11 @@ G28
 G29 S7200
 M500
 ```
+
+## 屏幕显示、排序与诊断
+
+- 动态文本保留 Montserrat，汉字回退到 14 px、2 bpp 的 Han14 点阵字库。字库随程序只读映射。使用 Pillow 和 Noto Sans SC 可变字体，在 `apps/marlin` 下运行 `python3 gen_cjk.py /path/to/NotoSansSC-VF.ttf` 可重新生成。字库许可见 `han14-OFL.txt`。
+- 屏幕存储的网页、OctoPrint 和 Moonraker 上传共用 ext4 扩展属性 `user.marlin.order`。目录保存序号，文件在原子改名前记录自己的序号。序号优先于日期，旧文件按修改时间排序。U 盘按修改时间排序，主板 TF 卡在原有扫描范围内按 FAT 时间排序。列表上限 128 项。
+- 启动脚本在 WiFi 连接后后台执行一次 NTP 校时，成功后每 6 小时再试。系统时钟未校准时，网页上传可用浏览器时间设置该文件的修改时间。没有可靠日期的条目显示 `--`。页面日期使用浏览器时区。
+- `GET /api/status` 的 `wifi_bars` 为 0 到 4 格，0 表示无可用强度。USB 网络模式 `usb_network` 为 0、1、2，分别表示非 USB 网络、NCM、RNDIS。
+- 网页的“通信诊断”读取 `uart`。屏幕计数随串口服务重启清零，主板计数随 MCU 重启清零。最近一次暂停原因不等于完整历史，老主板没有诊断扩展时显示暂无数据。

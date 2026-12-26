@@ -32,6 +32,11 @@ typedef struct {
     uint32_t plr_pos;
     uint32_t plr_size;
     char usb_mode[24];
+    uint8_t usb_network, wifi_bars;
+    struct {
+        uint32_t max_gap, rx_errors, retries, link_pauses;
+        uint8_t valid, reason;
+    } diagnostics;
 } WebSnapshot;
 
 typedef struct {

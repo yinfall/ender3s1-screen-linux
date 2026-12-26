@@ -62,6 +62,15 @@ canvas{width:100%;height:110px;background:#0d1522;border:1px solid var(--bd);bor
 .tip{font-size:12px;color:var(--mut);background:#0d1522;border:1px solid var(--bd);border-radius:8px;padding:9px 11px;line-height:1.6}
 .tip code{color:#5eead4;background:#142632;padding:1px 5px;border-radius:4px}
 .kv{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:7px 0;font-size:13px}
+.icon{display:inline-flex;align-items:center;height:26px}
+.icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon [hidden]{display:none!important}
+#signal{display:flex;align-items:end;gap:2px;height:16px}
+#signal i{width:4px;border-radius:1px;background:currentColor;opacity:.25;height:25%}
+#signal i:nth-child(2){height:50%}#signal i:nth-child(3){height:75%}#signal i:nth-child(4){height:100%}
+#signal i.lit{opacity:1}
+.fitem .meta{flex:1;min-width:0}.meta small{color:var(--mut);font-size:11px}
+@media(max-width:550px){.fitem{flex-wrap:wrap}.fitem .meta{flex-basis:75%}}
 </style>
 </head>
 <body>
@@ -73,10 +82,14 @@ canvas{width:100%;height:110px;background:#0d1522;border:1px solid var(--bd);bor
   </div>
   <div class="badges">
     <span class="badge" id="bxyz">XYZ</span>
-    <span class="badge" id="babl">ABL</span>
-    <span class="badge" id="busb">USB</span>
-    <span class="badge" id="bwifi" style="display:none">WiFi</span>
+    <span class="badge icon" id="babl" role="img" aria-label="网床调平">
+      <svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM9 3v18m6-18v18M3 9h18M3 15h18"/><path id="noMesh" d="M1 1l22 22"/></svg>
+    </span>
     <span class="badge" id="bmem">--</span>
+    <span class="badge icon" id="network" role="img" aria-label="网络状态">
+      <svg id="usbNet" viewBox="0 0 24 24" hidden><path d="M12 21V3m-3 3 3-4 3 4M12 17l-6-5V8m6 6 6-5V7"/><circle cx="12" cy="20" r="2"/><circle cx="6" cy="8" r="1.5"/><rect x="16.5" y="5" width="3" height="3"/></svg>
+      <span id="signal"><i></i><i></i><i></i><i></i></span>
+    </span>
     <button class="btn btn-r btn-sm" onclick="estop()">E-STOP</button>
   </div>
 </header>
@@ -231,6 +244,14 @@ canvas{width:100%;height:110px;background:#0d1522;border:1px solid var(--bd);bor
     </div>
   </div>
 
+  <details class="card c12">
+    <summary style="cursor:pointer">通信诊断 · UART2</summary>
+    <div class="kv"><span>屏幕接收</span><b id="rxStats">--</b></div>
+    <div class="kv"><span>主板通信</span><b id="txStats">--</b></div>
+    <div class="kv"><span>暂停记录</span><b id="pauseStats">--</b></div>
+    <div class="kv"><span>最近故障</span><b id="lastFault">--</b></div>
+  </details>
+
   <!-- USB WiFi (RTL8188CUS) -->
   <div class="card c6">
     <h2><span>USB WiFi 无线网络 (RTL8188CUS)</span><span class="badge" id="wifiBadge">--</span></h2>
@@ -317,15 +338,30 @@ async function poll(){
     g('sdot').style.background=ota?'#38bdf8':ST_COLS[st];
     g('stxt').textContent=ota?`OTA ${s.percent}%`:ST_NAMES[st];
     g('bxyz').className='badge '+(((s.flags&7)===7)?'on':'');
-    g('babl').className='badge '+((s.flags&8)?'on':'');
-    g('busb').textContent='USB: '+(s.usb_mode||'--');
-    if(s.wifi_ip){
-      g('bwifi').style.display='inline-block';g('bwifi').className='badge on';g('bwifi').textContent='WiFi: '+s.wifi_ip;
-      g('hostIp').textContent=s.wifi_ip;
-    }else if(s.wifi_state&&s.wifi_state!=='NO_DEVICE'){
-      g('bwifi').style.display='inline-block';g('bwifi').className='badge warn';g('bwifi').textContent='WiFi: '+s.wifi_state;
-    }else{
-      g('bwifi').style.display='none';
+    const mesh=st!==8&&(s.flags&16), enabled=mesh&&(s.flags&8);
+    g('babl').className='badge icon '+(enabled?'on':'');
+    g('babl').title=st===8?'主板离线':enabled?'网床调平已启用':mesh?'已有网格，调平关闭':'无有效网格';
+    g('babl').setAttribute('aria-label',g('babl').title);
+    g('noMesh').style.display=mesh||st===8?'none':'';
+    const usb=s.usb_network, wifi=s.wifi_state==='CONNECTED';
+    const net=g('network');
+    net.className='badge icon '+(usb||wifi?'on':/CONNECTING|DHCP/.test(s.wifi_state)?'warn':'');
+    net.title=usb?'USB '+(usb===1?'NCM':'RNDIS')+' · 192.168.7.2':
+      wifi?[s.wifi_ssid,s.wifi_ip,s.wifi_rssi?s.wifi_rssi+' dBm':''].filter(Boolean).join(' · '):s.wifi_state||'未连接';
+    net.setAttribute('aria-label',net.title);
+    g('usbNet').toggleAttribute('hidden',!usb);
+    g('signal').hidden=!!usb;
+    Array.from(g('signal').children).forEach((bar,i)=>bar.classList.toggle('lit',wifi&&i<s.wifi_bars));
+    g('hostIp').textContent=s.wifi_ip||location.host||'192.168.7.2';
+    if(s.uart){
+      const u=s.uart;
+      const reasons={none:'暂无',link:'虚拟存储断连',control:'屏幕或网页请求',filament_change:'换料',runout:'断料',park:'暂停指令'};
+      g('rxStats').textContent='有效请求 '+u.rx_frames+' · 接收异常 '+u.rx_crc_err+' · 重复请求 '+u.rx_retries+' · 会话重置 '+u.session_resets;
+      g('txStats').textContent=u.max_service_gap_ms==null?'暂无数据':
+        '最大间隔 '+u.max_service_gap_ms+' ms · 接收异常 '+u.mcu_rx_crc_err+' · 重发 '+u.mcu_tx_retries;
+      g('pauseStats').textContent=u.link_pause_count==null?'暂无数据':
+        '断连暂停 '+u.link_pause_count+' · 最近原因 '+(reasons[u.last_pause_reason]||'未知');
+      g('lastFault').textContent=s.fault||'暂无';
     }
     g('wifiBadge').textContent=s.wifi_state||'NO_DEVICE';
     g('wifiBadge').className='badge '+(s.wifi_state==='CONNECTED'?'on':s.wifi_state==='CONNECTING'||s.wifi_state==='DHCP'?'warn':'');
@@ -386,6 +422,8 @@ async function refreshFiles(triggerScan){
     setTimeout(()=>refreshFiles(false),700);
   }
   const r=await fetch('/api/files/all');const d=await r.json();
+  clearTimeout(refreshFiles.timer);
+  if(curTab==='mcu' && d.mcu_scanning) refreshFiles.timer=setTimeout(()=>refreshFiles(false),700);
   const list=g('fileList');list.innerHTML='';
   const arr=curTab==='local'?d.local:curTab==='mcu'?d.mcu:curTab==='usb'?d.usb:d.firmware;
   if(!arr||!arr.length){
@@ -410,7 +448,15 @@ async function refreshFiles(triggerScan){
     }else{
       mkBtn('刷入主板','btn-a',()=>flashFw(f.name));
     }
-    div.append(spFn,spSz,row);
+    const meta=document.createElement('div');meta.className='meta';
+    spFn.style.display='block';meta.append(spFn);
+    if(curTab==='local'||curTab==='usb'){
+      const stamp=document.createElement('small');
+      stamp.textContent=(curTab==='local'?'上传 ':'修改 ')+(f.mtime>=1577836800?
+        new Date(f.mtime*1000).toLocaleString('zh-CN',{hour12:false}):'--');
+      meta.append(stamp);
+    }
+    div.append(meta,spSz,row);
     list.appendChild(div);
   });
 }
@@ -437,7 +483,7 @@ function uploadFiles(files){
     else toast('上传失败 ('+xhr.status+'): '+xhr.responseText);
   };
   xhr.onerror=()=>{g('upBar').style.display='none';toast('网络错误');};
-  xhr.open('POST',url);xhr.send(fd);
+  xhr.open('POST',url+'?uploaded='+Math.floor(Date.now()/1000));xhr.send(fd);
 }
 
 const dz=g('dropZone');

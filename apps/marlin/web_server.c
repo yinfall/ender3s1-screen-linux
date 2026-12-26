@@ -389,40 +389,34 @@ static void get_disk_space(const char *path, uint64_t *free_b, uint64_t *total_b
     }
 }
 
-typedef struct {
-    char name[97];
-    uint32_t size;
-    uint32_t mtime;
-} WebFile;
+#include "file_list.h"
+#include <sys/file.h>
+typedef FileEntry WebFile;
 
-static int cmp_webfile(const void *a, const void *b) {
-    const WebFile *fa = (const WebFile *)a;
-    const WebFile *fb = (const WebFile *)b;
-    return strcmp(fa->name, fb->name);
-}
-
-static int list_dir_ext(const char *dirpath, const char *ext, int max_name_len, WebFile *out, int max_n) {
-    int cnt = 0;
-    DIR *dir = opendir(dirpath);
-    if (!dir) return 0;
-    size_t elen = strlen(ext);
-    struct dirent *e;
-    while (cnt < max_n && (e = readdir(dir))) {
-        const char *name = e->d_name;
-        size_t n = strlen(name);
-        struct stat st;
-        if (n <= elen || (int)n > max_name_len || name[0] == '.'
-            || strcasecmp(name + n - elen, ext)
-            || fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW)
-            || !S_ISREG(st.st_mode)) continue;
-        memcpy(out[cnt].name, name, n + 1);
-        out[cnt].size = (uint32_t)(st.st_size > UINT32_MAX ? UINT32_MAX : st.st_size);
-        out[cnt].mtime = (uint32_t)st.st_mtime;
-        cnt++;
+// ext4 keeps the sequence on the inode through the atomic upload rename.
+// A missing xattr on legacy files falls back to mtime.
+static void stamp_upload(const char *dir, const char *tmp, const char *query) {
+    int parent = open(dir, O_RDONLY | O_DIRECTORY);
+    int fd = open(tmp, O_WRONLY | O_NOFOLLOW);
+    if (fd >= 0 && parent >= 0 && !flock(parent, LOCK_EX)) {
+        uint64_t next = file_order(parent) + 1;
+        if (!fsetxattr(parent, ORDER_KEY, &next, sizeof next, 0))
+            fsetxattr(fd, ORDER_KEY, &next, sizeof next, 0);
+        flock(parent, LOCK_UN);
+        // A browser timestamp is a file-local fallback, never a system clock setter.
+        char value[24];
+        if (time(NULL) < 1577836800 && query_param(query, "uploaded", value, sizeof value)) {
+            char *end;
+            long long stamp = strtoll(value, &end, 10);
+            if (!*end && stamp >= 1577836800 && stamp <= INT32_MAX) {
+                struct timespec times[2] = {{0, UTIME_OMIT}, {(time_t)stamp, 0}};
+                futimens(fd, times);
+            }
+        }
+        fsync(fd);
     }
-    closedir(dir);
-    qsort(out, (size_t)cnt, sizeof out[0], cmp_webfile);
-    return cnt;
+    if (fd >= 0) close(fd);
+    if (parent >= 0) close(parent);
 }
 
 static int sanitize_filename(const char *raw, const char *req_ext, int max_len, char *out, size_t osz) {
@@ -465,7 +459,10 @@ static int sanitize_filename(const char *raw, const char *req_ext, int max_len, 
     if (stem_len + elen + 1 > osz) return 0;
 
     memcpy(out, clean, stem_len);
-    memcpy(out + stem_len, req_ext, elen + 1);
+    out[stem_len] = 0;
+    trim_utf8(out);
+    if (!*out) return 0;
+    memcpy(out + strlen(out), req_ext, elen + 1);
     if (out[0] == '.') out[0] = '_';
     return 1;
 }
@@ -767,6 +764,8 @@ static void handle_status(int fd) {
     sb_puts(&s, ",\"usb_mode\":"); sb_jstr(&s, st.usb_mode);
     WifiInfo wi;
     read_wifi_info(&wi);
+    sb_printf(&s, ",\"wifi_bars\":%u,\"usb_network\":%u,\"wifi_rssi\":", st.wifi_bars, st.usb_network);
+    sb_jstr(&s, wi.rssi);
     sb_puts(&s, ",\"wifi_state\":"); sb_jstr(&s, wi.state);
     sb_puts(&s, ",\"wifi_ip\":"); sb_jstr(&s, wi.ip);
     sb_puts(&s, ",\"wifi_ssid\":"); sb_jstr(&s, wi.ssid[0] ? wi.ssid : wi.saved_ssid);
@@ -803,8 +802,17 @@ static void handle_status(int fd) {
         }
     }
     sb_puts(&s, ",\"fault\":"); sb_jstr(&s, fault_msg);
-    sb_printf(&s, ",\"uart\":{\"baud\":%u,\"rx_frames\":%llu,\"rx_retries\":%llu,\"rx_crc_err\":%llu,\"session_resets\":%llu}}",
+    sb_printf(&s, ",\"uart\":{\"baud\":%u,\"rx_frames\":%llu,\"rx_retries\":%llu,\"rx_crc_err\":%llu,\"session_resets\":%llu",
               u_baud, u_frames, u_retries, u_crc, u_resets);
+    if (st.diagnostics.valid) {
+        static const char *const reasons[] = {"none", "link", "control", "filament_change", "runout", "park"};
+        unsigned r = st.diagnostics.reason;
+        sb_printf(&s, ",\"max_service_gap_ms\":%u,\"mcu_rx_crc_err\":%u,\"mcu_tx_retries\":%u,"
+                      "\"link_pause_count\":%u,\"last_pause_reason\":\"%s\"",
+                  st.diagnostics.max_gap, st.diagnostics.rx_errors, st.diagnostics.retries,
+                  st.diagnostics.link_pauses, r < sizeof reasons / sizeof *reasons ? reasons[r] : "unknown");
+    }
+    sb_puts(&s, "}}");
     send_sb(fd, 200, "OK", &s);
     sb_free(&s);
 }
@@ -847,7 +855,7 @@ static void handle_files_all(int fd) {
     for (int i = 0; i < nu; ++i) {
         if (i) sb_putc(&s, ',');
         sb_puts(&s, "{\"name\":"); sb_jstr(&s, usb_f[i].name);
-        sb_printf(&s, ",\"size\":%u}", (unsigned)usb_f[i].size);
+        sb_printf(&s, ",\"size\":%u,\"mtime\":%u}", (unsigned)usb_f[i].size, (unsigned)usb_f[i].mtime);
     }
     sb_puts(&s, "],\"firmware\":[");
     for (int i = 0; i < nf; ++i) {
@@ -1663,6 +1671,7 @@ static void handle_multipart_upload(int fd, const char *ctype, const char *query
         send_err(fd, 400, "Bad Request", "invalid STM32F401 firmware binary");
         return;
     }
+    if (kind != UP_FIRMWARE) stamp_upload(dest_dir, tmp_path, query);
     if (rename(tmp_path, final_path) != 0) {
         unlink(tmp_path);
         send_err(fd, 500, "Internal Server Error", "failed to save file");

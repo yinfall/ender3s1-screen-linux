@@ -89,6 +89,18 @@ ifconfig lo 127.0.0.1 up 2>/dev/null || true
 /usr/bin/wifimgr import-boot >/dev/null 2>&1 || true
 /usr/bin/usbmode boot >/dev/null 2>&1 &
 /usr/bin/wifimgr daemon >/dev/null 2>&1 &
+# Do not block print startup or the WiFi watchdog while waiting for internet.
+(
+    while :; do
+        if grep -q '^state=CONNECTED$' /tmp/wifi.state 2>/dev/null; then
+            if timeout 45 ntpd -n -q -p pool.ntp.org -p time.cloudflare.com; then
+                sleep 21600
+                continue
+            fi
+        fi
+        sleep 60
+    done
+) >/dev/null 2>&1 &
 EOF
 chmod +x etc/init.d/rcS
 
@@ -834,6 +846,8 @@ make -C "$REPO_DIR/apps/virtual-storage" CROSS_COMPILE=arm-linux-gnueabi-
 make -C "$REPO_DIR/apps/marlin" CROSS_COMPILE=arm-linux-gnueabi-
 cp "$REPO_DIR/apps/virtual-storage/virtual-storage" "$REPO_DIR/apps/marlin/marlin-ui" usr/bin/
 chmod +x usr/bin/virtual-storage usr/bin/marlin-ui
+mkdir -p usr/share/licenses/marlin-ui
+cp "$REPO_DIR/apps/marlin/han14-OFL.txt" usr/share/licenses/marlin-ui/
 
 # Static device nodes fallback
 cd "$ROOTFS/dev"

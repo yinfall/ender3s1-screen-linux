@@ -16,6 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "lvgl.h"
+#include "han14.h"
 #include "web_server.h"
 
 int display_init(void);
@@ -139,11 +140,7 @@ typedef struct {
     char tag[20];
 } UsbDevInfo;
 
-typedef struct {
-    char name[97];
-    char dos[16];
-    uint32_t size;
-} FileEntry;
+#include "file_list.h"
 
 typedef struct {
     uint8_t state;
@@ -189,7 +186,7 @@ typedef struct {
 } PlrRecord;
 
 typedef struct {
-    char left[64];
+    char left[104];
     char right[24];
     int tag;
     uint8_t editable;
@@ -218,7 +215,7 @@ static int g_fw_file_count;
 static int g_selected_fw;
 static uint32_t g_last_ota_poll = 0;
 static PrintMedia g_media = MEDIA_VIRTUAL;
-static int g_selected_file;
+static FileEntry g_selected_file; // A rescan must not change the confirmed filename.
 
 // Screen-side Power-Loss Recovery (PLR)
 static char g_plr_path[256];
@@ -260,6 +257,8 @@ static char g_wifi_state[20];
 static char g_wifi_ssid[40];
 static char g_wifi_ip[24];
 static char g_wifi_rssi[16];
+static uint8_t g_wifi_bars;
+static typeof(((WebSnapshot *)0)->diagnostics) g_diag;
 static int g_usb_host_hs = 0; // 0 = 12M (FS default), 1 = 480M (HS)
 static int g_usb_dev_hs = 1;  // 1 = 480M (HS default), 0 = 12M (FS)
 
@@ -269,7 +268,7 @@ static volatile int g_web_files_dirty = 0;
 static volatile int g_web_plr_req = 0; // 1 = resume, 2 = discard
 
 // Persistent LVGL widgets
-static lv_obj_t *w_dot, *w_state, *w_badge_xyz, *w_badge_abl;
+static lv_obj_t *w_dot, *w_state, *w_grid[9], *w_bars[4], *w_network, *w_no_mesh;
 static lv_obj_t *w_noz_val, *w_noz_tgt, *w_noz_bar;
 static lv_obj_t *w_bed_val, *w_bed_tgt, *w_bed_bar;
 static lv_obj_t *w_coord_lbl, *w_fan_lbl;
@@ -364,32 +363,8 @@ static void send_gcode(const char *cmd, const char *toast) {
     if (toast) show_toast(toast);
 }
 
-static int compare_files(const void *a, const void *b) {
-    const FileEntry *fa = (const FileEntry *)a;
-    const FileEntry *fb = (const FileEntry *)b;
-    return strcmp(fa->name, fb->name);
-}
-
 static int scan_dir_files(const char *dirpath, FileEntry *out, int max_n) {
-    int cnt = 0;
-    DIR *dir = opendir(dirpath);
-    if (!dir) return 0;
-    struct dirent *e;
-    while (cnt < max_n && (e = readdir(dir))) {
-        const char *name = e->d_name;
-        size_t n = strlen(name);
-        struct stat st;
-        if (n <= 6 || n > 92 || *name == '.' || strcasecmp(name + n - 6, ".gcode")
-            || fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW)
-            || !S_ISREG(st.st_mode) || st.st_nlink != 1) continue;
-        memcpy(out[cnt].name, name, n + 1);
-        out[cnt].dos[0] = 0;
-        out[cnt].size = (uint32_t)(st.st_size > UINT32_MAX ? UINT32_MAX : st.st_size);
-        cnt++;
-    }
-    closedir(dir);
-    qsort(out, (size_t)cnt, sizeof out[0], compare_files);
-    return cnt;
+    return list_dir_ext(dirpath, ".gcode", 92, out, max_n);
 }
 
 static void scan_files(void) {
@@ -745,8 +720,20 @@ static void poll_wifi_state(void) {
     fclose(fp);
 }
 
-static void poll_usb_state(void) {
+static uint8_t signal_bars(const char *text, uint8_t previous) {
+    char *end;
+    long dbm = strtol(text, &end, 10);
+    if (*end || dbm >= 0 || dbm < -120) return 0;
+    const int cuts[] = { -75, -67, -55 };
+    unsigned level = 1;
+    for (unsigned i = 0; i < 3; i++)
+        if (dbm >= cuts[i] - (previous > i + 1 ? 2 : 0)) ++level;
+    return level;
+}
+
+static void read_usb_state(void) {
     poll_wifi_state();
+    g_wifi_bars = !strcmp(g_wifi_state, "CONNECTED") ? signal_bars(g_wifi_rssi, g_wifi_bars) : 0;
     g_usb_mode = USB_OFF;
     char buf[64];
 
@@ -852,10 +839,26 @@ static const char *usb_mode_short(char *buf, size_t sz) {
     }
 }
 
+// Publish only completed scans to the HTTP thread. Never hold its lock during sysfs I/O.
+static char web_usb_mode[24];
+static uint8_t web_usb_network, web_wifi_bars;
+
+static void poll_usb_state(void) {
+    read_usb_state();
+    char buf[48];
+    pthread_mutex_lock(&g_web_mtx);
+    snprintf(web_usb_mode, sizeof web_usb_mode, "%.23s", usb_mode_short(buf, sizeof buf));
+    web_usb_network = g_usb_mode == USB_NET_NCM ? 1 : g_usb_mode == USB_NET_RNDIS ? 2 : 0;
+    web_wifi_bars = g_wifi_bars;
+    pthread_mutex_unlock(&g_web_mtx);
+}
+
 static void add_row(const char *left, const char *right, int tag, uint8_t editable, uint8_t danger) {
     if (g_row_count >= MAX_ROWS) return;
     snprintf(g_rows[g_row_count].left, sizeof g_rows[g_row_count].left, "%s", left);
     snprintf(g_rows[g_row_count].right, sizeof g_rows[g_row_count].right, "%s", right ? right : "");
+    trim_utf8(g_rows[g_row_count].left);
+    trim_utf8(g_rows[g_row_count].right);
     g_rows[g_row_count].tag = tag;
     g_rows[g_row_count].editable = editable;
     g_rows[g_row_count].danger = danger;
@@ -1274,18 +1277,17 @@ static void execute_confirm(void) {
     ConfirmKind k = g_confirm;
     g_confirm = CONFIRM_NONE;
     if (k == CONFIRM_START_PRINT) {
-        if (g_media == MEDIA_VIRTUAL && g_selected_file >= 0 && g_selected_file < g_file_count) {
-            const char *name = g_files[g_selected_file].name;
+        if (g_media == MEDIA_VIRTUAL) {
+            const char *name = g_selected_file.name;
             send_action_raw(ACT_START, name, strlen(name));
             show_toast("Starting print...");
-        } else if (g_media == MEDIA_MCU_SD && g_selected_file >= 0 && g_selected_file < g_mcu_file_count) {
-            const char *dos = g_mcu_files[g_selected_file].dos[0] ? g_mcu_files[g_selected_file].dos
-                                                                  : g_mcu_files[g_selected_file].name;
+        } else if (g_media == MEDIA_MCU_SD) {
+            const char *dos = g_selected_file.dos[0] ? g_selected_file.dos : g_selected_file.name;
             send_action_raw(ACT_START_LOCAL, dos, strlen(dos));
             show_toast("Starting MCU TF print...");
-        } else if (g_media == MEDIA_USB && g_selected_file >= 0 && g_selected_file < g_usb_file_count) {
+        } else if (g_media == MEDIA_USB) {
             char vname[104];
-            snprintf(vname, sizeof vname, "usb/%.92s", g_usb_files[g_selected_file].name);
+            snprintf(vname, sizeof vname, "usb/%.92s", g_selected_file.name);
             send_action_raw(ACT_START, vname, strlen(vname));
             show_toast("Starting USB print...");
         }
@@ -1369,7 +1371,9 @@ static void handle_list_click(void) {
             int cnt = g_media == MEDIA_VIRTUAL ? g_file_count :
                       g_media == MEDIA_MCU_SD  ? g_mcu_file_count : g_usb_file_count;
             if (idx >= 0 && idx < cnt) {
-                g_selected_file = idx;
+                if (g_media == MEDIA_MCU_SD && g_mcu_scanning) { show_toast("Scanning TF card"); return; }
+                g_selected_file = g_media == MEDIA_VIRTUAL ? g_files[idx] :
+                                  g_media == MEDIA_MCU_SD ? g_mcu_files[idx] : g_usb_files[idx];
                 open_confirm(CONFIRM_START_PRINT);
             }
         }
@@ -1587,6 +1591,14 @@ static lv_obj_t *make_lbl(lv_obj_t *parent, int x, int y, int w, const lv_font_t
     lv_obj_set_pos(o, x, y);
     if (w > 0) lv_obj_set_width(o, w);
     lv_label_set_long_mode(o, LV_LABEL_LONG_DOT);
+    static lv_font_t dynamic14;
+    if (font == &lv_font_montserrat_14) {
+        if (!dynamic14.fallback) {
+            dynamic14 = *font;
+            dynamic14.fallback = &han14;
+        }
+        font = &dynamic14;
+    }
     lv_obj_set_style_text_font(o, font, 0);
     lv_obj_set_style_text_color(o, lv_color_hex(color), 0);
     return o;
@@ -1607,21 +1619,13 @@ static void layout(void) {
     w_dot = make_box(top, 10, 12, 10, 10, 0x64748B, 5);
     w_state = make_lbl(top, 26, 8, 138, &lv_font_montserrat_14, 0xF8FAFC);
 
-    w_badge_xyz = make_lbl(top, 168, 9, 44, &lv_font_montserrat_12, 0x64748B);
-    lv_obj_set_style_text_align(w_badge_xyz, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_bg_color(w_badge_xyz, lv_color_hex(0x172234), 0);
-    lv_obj_set_style_bg_opa(w_badge_xyz, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(w_badge_xyz, 4, 0);
-    lv_obj_set_style_pad_ver(w_badge_xyz, 2, 0);
-    lv_label_set_text(w_badge_xyz, "XYZ");
-
-    w_badge_abl = make_lbl(top, 218, 9, 44, &lv_font_montserrat_12, 0x64748B);
-    lv_obj_set_style_text_align(w_badge_abl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_bg_color(w_badge_abl, lv_color_hex(0x172234), 0);
-    lv_obj_set_style_bg_opa(w_badge_abl, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(w_badge_abl, 4, 0);
-    lv_obj_set_style_pad_ver(w_badge_abl, 2, 0);
-    lv_label_set_text(w_badge_abl, "ABL");
+    for (int i = 0; i < 9; ++i)
+        w_grid[i] = make_box(top, 201 + (i % 3) * 6, 9 + (i / 3) * 6, 5, 5, 0x475569, 1);
+    w_no_mesh = make_lbl(top, 218, 14, 12, &lv_font_montserrat_12, 0x94A3B8);
+    lv_label_set_text(w_no_mesh, LV_SYMBOL_CLOSE);
+    for (int i = 0; i < 4; ++i)
+        w_bars[i] = make_box(top, 239 + 6 * i, 21 - 4 * i, 4, 5 + 4 * i, 0x475569, 1);
+    w_network = make_lbl(top, 238, 8, 30, &lv_font_montserrat_16, 0x56DFBB);
 
     // 2. Live Thermal Cards (y=38..90)
     lv_obj_t *c_noz = make_box(scr, 8, 38, 124, 52, 0x141E2E, 8);
@@ -1806,12 +1810,22 @@ static void render_header_and_telemetry(void) {
     }
 
     int online = (s != OFFLINE);
-    int homed = online && ((g_tel.flags & FLAG_HOMED_ALL) == FLAG_HOMED_ALL);
     int abl_on = online && ((g_tel.flags & FLAG_ABL_ACTIVE) != 0);
     int abl_ok = online && ((g_tel.flags & FLAG_ABL_VALID) != 0);
 
-    ui_set_tc(w_badge_xyz, homed ? 0x34D399 : 0x475569);
-    ui_set_tc(w_badge_abl, abl_on ? 0x34D399 : abl_ok ? 0x94A3B8 : 0x475569);
+    for (int i = 0; i < 9; ++i)
+        ui_set_bg(w_grid[i], abl_ok ? (abl_on ? 0x34D399 : 0x94A3B8) : 0x475569);
+    ui_set_hidden(w_no_mesh, abl_ok || !online);
+    int usb = g_usb_mode == USB_NET_NCM || g_usb_mode == USB_NET_RNDIS;
+    int bars = !usb && g_wifi_bars;
+    for (int i = 0; i < 4; ++i) {
+        ui_set_hidden(w_bars[i], !bars);
+        ui_set_bg(w_bars[i], i < g_wifi_bars ? 0x56DFBB : 0x475569);
+    }
+    ui_set_hidden(w_network, bars);
+    ui_set_text(w_network, usb ? LV_SYMBOL_USB : LV_SYMBOL_WIFI);
+    ui_set_tc(w_network, usb || g_wifi_ip[0] ? 0x56DFBB :
+              (!strcmp(g_wifi_state, "CONNECTING") || !strcmp(g_wifi_state, "DHCP")) ? 0xFBBF24 : 0x475569);
 
     char buf[48];
     if (!online) {
@@ -2006,19 +2020,15 @@ static void render(void) {
     if (show_confirm) {
         int danger = (g_confirm != CONFIRM_START_PRINT && g_confirm != CONFIRM_PLR);
         if (g_confirm == CONFIRM_START_PRINT) {
-            const char *fname = "";
-            if (g_media == MEDIA_VIRTUAL && g_selected_file < g_file_count) fname = g_files[g_selected_file].name;
-            else if (g_media == MEDIA_MCU_SD && g_selected_file < g_mcu_file_count) fname = g_mcu_files[g_selected_file].name;
-            else if (g_media == MEDIA_USB && g_selected_file < g_usb_file_count) fname = g_usb_files[g_selected_file].name;
             ui_set_text(w_confirm_title, "Start Print?");
-            ui_set_text(w_confirm_msg, fname);
+            ui_set_text(w_confirm_msg, g_selected_file.name);
             ui_set_text(w_confirm_lbls[0], "Back");
             ui_set_text(w_confirm_lbls[1], "Start Print");
         } else if (g_confirm == CONFIRM_PLR) {
             char pmsg[144];
             unsigned pct = g_plr.size ? (unsigned)((uint64_t)g_plr.pos * 100u / g_plr.size) : 0u;
             ui_set_text(w_confirm_title, "Resume Print?");
-            snprintf(pmsg, sizeof pmsg, "%.64s\nZ=%.2f mm  (%u%%)",
+            snprintf(pmsg, sizeof pmsg, "%.96s\nZ=%.2f mm  (%u%%)",
                      g_plr.file, g_plr.z_cmm / 100.0, pct);
             ui_set_text(w_confirm_msg, pmsg);
             ui_set_text(w_confirm_lbls[0], "Later");
@@ -2051,7 +2061,7 @@ static void render(void) {
         } else if (g_confirm == CONFIRM_FLASH_MCU) {
             char fmsg[144];
             ui_set_text(w_confirm_title, "Flash MCU?");
-            snprintf(fmsg, sizeof fmsg, "Stage %.64s to MCU TF card & reboot?",
+            snprintf(fmsg, sizeof fmsg, "Stage %.90s to MCU TF card & reboot?",
                      g_selected_fw < g_fw_file_count ? g_fw_files[g_selected_fw].name : "");
             ui_set_text(w_confirm_msg, fmsg);
             ui_set_text(w_confirm_lbls[0], "Back");
@@ -2122,8 +2132,10 @@ static void web_get_snapshot(WebSnapshot *out) {
     out->plr_z_cmm = g_plr.z_cmm;
     out->plr_pos   = g_plr.pos;
     out->plr_size  = g_plr.size;
-    char ubuf[24];
-    snprintf(out->usb_mode, sizeof out->usb_mode, "%.23s", usb_mode_short(ubuf, sizeof ubuf));
+    out->usb_network = web_usb_network;
+    out->wifi_bars = web_wifi_bars;
+    out->diagnostics = g_diag;
+    memcpy(out->usb_mode, web_usb_mode, sizeof web_usb_mode);
     pthread_mutex_unlock(&g_web_mtx);
 }
 
@@ -2224,6 +2236,7 @@ int main(int argc, char **argv) {
 
             pthread_mutex_lock(&g_web_mtx);
             if (sess_changed) {
+                memset(&g_diag, 0, sizeof g_diag);
                 memcpy(g_session, msg, 4);
                 g_confirm = CONFIRM_NONE;
                 g_editing = 0;
@@ -2260,13 +2273,22 @@ int main(int argc, char **argv) {
             g_tel.sd_entry_count = get16u(t + 46);
             g_tel.sd_entry_size  = get32u(t + 48);
             g_tel.job_filesize   = get32u(t + 52);
+            if (t[45] == 0xFF && t[56] == 0xD4) {
+                g_diag.valid = 1;
+                g_diag.max_gap = get32u(t + 57);
+                g_diag.rx_errors = get32u(t + 61);
+                g_diag.retries = get32u(t + 65);
+                g_diag.link_pauses = get32u(t + 69);
+                g_diag.reason = t[73];
+            }
             memcpy(g_tel.sd_name, t + 56, 39);
             g_tel.sd_name[39] = 0;
+            trim_utf8(g_tel.sd_name);
 
             // Process streamed MCU SD entries or active local SD filename
             if (g_tel.sd_entry_idx < MAX_FILES && g_tel.sd_name[0]) {
                 int idx = (int)g_tel.sd_entry_idx;
-                if (idx == 0) g_mcu_file_count = 0;
+                if (idx == 0) { g_mcu_file_count = 0; g_mcu_scanning = 1; }
                 const char *tab = strchr(g_tel.sd_name, '\t');
                 if (tab) {
                     size_t dn = (size_t)(tab - g_tel.sd_name);
@@ -2279,9 +2301,13 @@ int main(int argc, char **argv) {
                     snprintf(g_mcu_files[idx].name, sizeof g_mcu_files[idx].name, "%.39s", g_tel.sd_name);
                 }
                 g_mcu_files[idx].size = g_tel.sd_entry_size;
+                g_mcu_files[idx].mtime = get32u(t + 52); // packed FAT date/time during a directory scan
+                g_tel.job_filesize = 0;
                 if (idx + 1 > g_mcu_file_count) g_mcu_file_count = idx + 1;
                 urgent_dirty = 1;
             } else if (g_tel.sd_entry_idx == 0xFE) {
+                if (!g_tel.sd_entry_count) g_mcu_file_count = 0;
+                qsort(g_mcu_files, g_mcu_file_count, sizeof g_mcu_files[0], compare_files);
                 g_mcu_scanning = 0;
                 urgent_dirty = 1;
             } else if (g_tel.sd_entry_idx == 0xFD && g_tel.sd_name[0]) {
@@ -2336,7 +2362,7 @@ int main(int argc, char **argv) {
             g_plr_step = PLR_IDLE;
             urgent_dirty = 1;
         }
-        if (g_web_files_dirty) {
+        if (g_web_files_dirty && g_confirm == CONFIRM_NONE) {
             g_web_files_dirty = 0;
             scan_files();
             scan_fw_files();

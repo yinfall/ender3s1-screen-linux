@@ -3,7 +3,7 @@ CC = $(CROSS_COMPILE)gcc
 LVGL = third_party/lvgl
 CFLAGS = -std=gnu11 -O2 -Wall -Wextra -Werror -DLV_CONF_INCLUDE_SIMPLE -I. -I$(LVGL) -I$(LVGL)/src
 
-marlin-ui: main.c display.c web_server.c web_html.h $(LVGL)/liblvgl.a
+marlin-ui: file_list.h han14.h han14.dat main.c display.c web_server.c web_html.h $(LVGL)/liblvgl.a
 	$(CC) $(CFLAGS) -static -s -o $@ main.c display.c web_server.c $(LVGL)/liblvgl.a -lm -lpthread
 
 web_html.h: web/index.html gen_web_html.py
